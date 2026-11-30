@@ -19,6 +19,7 @@ from .policy import Policy
 from .preprocess import Prepared
 
 FORMAT_VERSION = "0.1"
+VERB_RE = re.compile("⟦V(\\d+)⟧")
 HEADING_COMMANDS = ("part", "chapter", "section", "subsection", "subsubsection", "paragraph")
 INLINE_TAGS = {"Emph": "emph", "Strong": "strong", "SmallCaps": "smallcaps", "Underline": "u",
                "Superscript": "sup", "Subscript": "sub", "Strikeout": "strike"}
@@ -28,6 +29,8 @@ VISIBLE = {"text", "math", "url", "image", "note", "xref", "raw", "break"}
 
 def visible(node: dict) -> bool:
     t = node.get("t")
+    if t == "code" and "v" in node:                 # \verb: literal text
+        return True
     if t in VISIBLE:
         return t != "text" or node["v"].strip() != ""
     return any(visible(c) for c in node.get("c", ()))
@@ -59,7 +62,7 @@ class Builder:
         self.issues: list[dict] = []
         self.layout: Counter = Counter()
         self.empty_formats = 0
-        self.cap_i = self.tab_i = self.verb_i = self.gfx_i = 0
+        self.cap_i = self.tab_i = self.verb_i = self.gfx_i = self.vrb_i = 0
         self.heading_cmd = {line: name for cls, name, line in info.commands if name in HEADING_COMMANDS}
 
     # ------------------------------------------------------------------ helpers
@@ -84,6 +87,15 @@ class Builder:
         if self.verb_i != len(self.info.verbatims):
             self.issue("error", "CODE_COUNT",
                        f"Κώδικας: {len(self.info.verbatims)} στην πηγή, {self.verb_i} στο έγγραφο", 0)
+        if self.tab_i != len(self.info.tabulars):
+            self.issue("error", "TABLE_COUNT",
+                       f"Πίνακες: {len(self.info.tabulars)} στην πηγή, {self.tab_i} στο έγγραφο", 0)
+        if self.gfx_i != len(self.info.graphics):
+            self.issue("error", "IMAGE_COUNT",
+                       f"Εικόνες: {len(self.info.graphics)} στην πηγή, {self.gfx_i} στο έγγραφο", 0)
+        if self.vrb_i != len(self.info.verbs):
+            self.issue("error", "VERB_COUNT",
+                       f"\\verb: {len(self.info.verbs)} στην πηγή, {self.vrb_i} στο έγγραφο", 0)
         return {"texcanon": FORMAT_VERSION, "lang": self.p.base_lang, "blocks": blocks}
 
     # ------------------------------------------------------------------ blocks
@@ -250,7 +262,7 @@ class Builder:
         self.tab_i += 1
         lines = tab.row_lines if tab else []
         if len(lines) != len(rows_ast):
-            self.issue("warning", "TABLE_ROWS",
+            self.issue("error", "TABLE_ROWS",
                        f"Γραμμές πίνακα: {len(lines)} στην πηγή, {len(rows_ast)} στο AST", line)
             lines = [tab.begin_line if tab else line] * len(rows_ast)
         nhead = len(head[1])
@@ -358,7 +370,11 @@ class Builder:
             elif t in INLINE_TAGS:
                 self.container(INLINE_TAGS[t], c)
             elif t == "Code":
-                self.container("code", [{"t": "Str", "c": c[1]}])
+                m = VERB_RE.fullmatch(c[1])
+                if m:
+                    self.verb(int(m.group(1)))
+                else:
+                    self.container("code", [{"t": "Str", "c": c[1]}])
             elif t == "Span":
                 self.scoped(self.inl, c[1])
             elif t == "Quoted":
@@ -380,6 +396,15 @@ class Builder:
             else:
                 self.issue("error", "UNSUPPORTED_INLINE", f"Μη υποστηριζόμενο στοιχείο Pandoc: {t}")
                 self.put({"t": "raw", "tex": "", "pandoc": t})
+
+    def verb(self, k: int) -> None:
+        r"""``\verb`` text comes byte-exact from the source, never from Pandoc."""
+        if k >= len(self.info.verbs):
+            self.issue("error", "VERB_COUNT", "\\verb στο AST χωρίς αντίστοιχο στην πηγή")
+            return
+        v = self.info.verbs[k]
+        self.vrb_i += 1
+        self.put({"t": "code", "v": v.text, "visible_space": v.star, "src": {"line": v.line}})
 
     def container(self, tag: str, inner: list) -> None:
         self.flush()

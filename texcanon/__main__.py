@@ -22,6 +22,7 @@ from . import qa
 from .latex import analyze
 from .pipeline import convert_file
 from .policy import load_policy
+from .preprocess import MarkerCollisionError
 
 CSV_COLUMNS = ["file", "line", "col", "code", "kind", "level", "text", "proposal", "msg"]
 
@@ -111,7 +112,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "qa":
         return _run_qa(args)
 
-    res = convert_file(args.source, load_policy(args.policy) if args.policy else None)
+    try:
+        res = convert_file(args.source, load_policy(args.policy) if args.policy else None)
+    except MarkerCollisionError as e:
+        sys.stdout.reconfigure(encoding="utf-8")
+        print(f"ΑΠΟΤΥΧΙΑ: {e}")
+        return 2
     Path(args.output).write_text(json.dumps(res.doc, ensure_ascii=False, indent=1), encoding="utf-8")
     report_path = args.report or str(Path(args.output).with_suffix(".report.json"))
     Path(report_path).write_text(json.dumps(res.report, ensure_ascii=False, indent=1), encoding="utf-8")

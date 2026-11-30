@@ -111,6 +111,8 @@ class _Reader:
                 self.chars(n["v"], n["src"]["line"], "text", n)
             elif t == "math":
                 self.chars(n["tex"], n["src"]["line"], "math", n)
+            elif t == "code" and "v" in n:          # \verb: literal text
+                self.chars(n["v"], n["src"]["line"], "code", n)
             elif t == "url":
                 self.chars(n["v"], n["src"]["line"], "url", n)
             elif t == "note":

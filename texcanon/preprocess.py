@@ -15,6 +15,9 @@ Other rewrites (all recorded, none of them touches content):
 * container environments (``defarea``) become ``⟦BEGIN:k⟧ … ⟦END:k⟧`` paragraphs
   that the builder folds back into one element;
 * commands Pandoc renders as stray text (``\cline{3-5}`` → "3-5") are blanked;
+* an end-of-line ``%`` (comment + newline + the next line's leading blanks) is removed,
+  as TeX does; Pandoc would put a space there (recorded in ``Prepared.comment_joins``);
+* ``\verb`` is rewritten to ``\verb|⟦V3⟧|``: the builder takes the exact text from the source;
 * the control space ``\ `` becomes ``{} ``: Pandoc reads ``\ `` as a no-break
   space, LaTeX prints an ordinary (breakable) one.
 """
@@ -33,6 +36,27 @@ def marker(line: int) -> str:
     return f"\u27e6L{line}\u27e7"
 
 
+def verb_token(k: int) -> str:
+    return f"\u27e6V{k}\u27e7"
+
+
+class MarkerCollisionError(ValueError):
+    """MARKER_COLLISION: the source already contains our marker characters."""
+
+    def __init__(self, line: int):
+        self.line = line
+        super().__init__(f"MARKER_COLLISION (\u03b3\u03c1\u03b1\u03bc\u03bc\u03ae {line}): \u03b7 \u03c0\u03b7\u03b3\u03ae \u03c0\u03b5\u03c1\u03b9\u03ad\u03c7\u03b5\u03b9 \u03c4\u03bf\u03c5\u03c2 \u03c7\u03b1\u03c1\u03b1\u03ba\u03c4\u03ae\u03c1\u03b5\u03c2 \u27e6 \u03ae \u27e7, "
+                         "\u03c0\u03bf\u03c5 \u03c7\u03c1\u03b7\u03c3\u03b9\u03bc\u03bf\u03c0\u03bf\u03b9\u03b5\u03af \u03b7 \u03bc\u03b5\u03c4\u03b1\u03c4\u03c1\u03bf\u03c0\u03ae \u03c9\u03c2 \u03b4\u03b5\u03af\u03ba\u03c4\u03b5\u03c2\u00b7 \u03b7 \u03bc\u03b5\u03c4\u03b1\u03c4\u03c1\u03bf\u03c0\u03ae \u03b8\u03b1 \u03ad\u03c3\u03c0\u03b1\u03b6\u03b5 \u03bb\u03ac\u03b8\u03bf\u03c2 \u03c4\u03b1 \u03c4\u03bc\u03ae\u03bc\u03b1\u03c4\u03b1")
+
+
+def check_markers(text: str) -> None:
+    """Refuse a source that contains the marker characters (before Pandoc, before anything else)."""
+    for ch in ("\u27e6", "\u27e7"):
+        k = text.find(ch)
+        if k >= 0:
+            raise MarkerCollisionError(text.count("\n", 0, k) + 1)
+
+
 @dataclass
 class Prepared:
     text: str
@@ -42,6 +66,8 @@ class Prepared:
     containers: list[Container]
     captions: list[int]
     unmarked_lines: list[int] = field(default_factory=list)
+    # every end-of-line ``%`` removed before Pandoc: {line, start, end, removed, keep_break}
+    comment_joins: list[dict] = field(default_factory=list)
 
 
 def _inside(spans: list[tuple[int, int]], off: int, inclusive_start: bool = False) -> bool:
@@ -65,6 +91,8 @@ def preprocess(info: SourceInfo) -> Prepared:
     for v in info.verbatims:
         edits.append((v.begin, v.content_start, "\\begin{verbatim}\n"))
         edits.append((v.end, v.end_after, "\\end{verbatim}"))
+    for k, v in enumerate(info.verbs):
+        edits.append((v.start, v.end, "\\verb|" + verb_token(k) + "|"))
     for k, c in enumerate(info.containers):
         title = s[c.title[0]:c.title[1]] if c.title else ""
         edits.append((c.begin, c.begin_after,
@@ -109,6 +137,22 @@ def preprocess(info: SourceInfo) -> Prepared:
             edits.append((start, start, marker(no)))
         prev = text
 
+    # end-of-line "%": TeX drops the comment, the newline and the next line's leading blanks
+    others = [(a, b) for a, b, _ in edits if b > a]
+    joins = [j for j in info.comment_joins
+             if not any(a < j.end and j.start < b for a, b in others)]
+    for j in joins:
+        if j.keep_break:
+            continue
+        # the next line continues this one: its marker (if it had one) moves behind the removed text
+        moved = [e for e in edits if e[0] == e[1] and j.start < e[0] <= j.end and e[2].startswith("⟦L")]
+        edits = [e for e in edits if e not in moved]
+        edits += [(j.end, j.end, e[2]) for e in moved]
+    for j in joins:
+        edits.append((j.start, j.end, ""))
+    log = [{"line": j.line, "start": j.start, "end": j.end, "removed": s[j.start:j.end],
+            "keep_break": j.keep_break} for j in joins]
+
     # an insertion strictly inside a replaced range would corrupt it: drop it
     replaced = [(a, b) for a, b, _ in edits if b > a]
     edits = [e for e in edits if e[1] > e[0] or not _inside(replaced, e[0])]
@@ -118,4 +162,4 @@ def preprocess(info: SourceInfo) -> Prepared:
     for a, b, rep in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
         out = out[:a] + rep + out[b:]
     return Prepared(out, list(info.verbatims), list(info.tabulars), list(info.graphics),
-                    list(info.containers), list(info.captions), unmarked)
+                    list(info.containers), list(info.captions), sorted(set(unmarked)), log)

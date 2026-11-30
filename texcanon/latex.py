@@ -87,15 +87,17 @@ def skip_ws(s: str, i: int) -> int:
     return min(i, n)
 
 
-def read_group(s: str, i: int) -> tuple[int, int, int]:
-    """``s[i] == '{'``. Returns (content_start, content_end, next_index)."""
+def read_group(s: str, i: int, verbatim: bool = False) -> tuple[int, int, int]:
+    """``s[i] == '{'``. Returns (content_start, content_end, next_index).
+
+    ``verbatim``: ``%`` is an ordinary character (a URL such as ``a%20b``), not a comment."""
     depth, j, n = 0, i, len(s)
     while j < n:
         c = s[j]
         if c == "\\":
             j += 2
             continue
-        if c == "%":
+        if c == "%" and not verbatim:
             j = eol(s, j)
             continue
         if c == "{":
@@ -144,7 +146,7 @@ class Arg:
     end: int
 
 
-def read_args(s: str, i: int, spec: str) -> tuple[list[Arg], int]:
+def read_args(s: str, i: int, spec: str, verbatim: bool = False) -> tuple[list[Arg], int]:
     args: list[Arg] = []
     n = len(s)
     for ch in spec:
@@ -160,7 +162,7 @@ def read_args(s: str, i: int, spec: str) -> tuple[list[Arg], int]:
             if k >= n:
                 raise LatexError("λείπει όρισμα", i)
             if s[k] == "{":
-                a, b, i = read_group(s, k)
+                a, b, i = read_group(s, k, verbatim)
             elif s[k] == "\\":
                 m = _match_cmd(s, k)
                 a, b, i = k, m.end(), m.end()
@@ -209,6 +211,26 @@ class Verbatim:
     end: int
     end_after: int
     end_line: int
+
+
+@dataclass
+class Verb:
+    r"""Inline ``\verb`` (``\verb*`` when ``star``): ``text`` is what stands between the delimiters."""
+    start: int          # offset of the backslash
+    end: int            # after the closing delimiter
+    text_start: int
+    line: int
+    star: bool
+    text: str
+
+
+@dataclass
+class CommentJoin:
+    """A ``%`` comment that TeX removes together with its end of line and the next line's leading blanks."""
+    start: int          # offset of the ``%``
+    end: int            # after the removed text
+    line: int
+    keep_break: bool    # the next line is blank: the newline stays (paragraph break)
 
 
 @dataclass
@@ -301,6 +323,8 @@ class SourceInfo:
     commands: list[tuple[str, str, int]] = field(default_factory=list)   # (class, name, line)
     words: dict[int, Counter] = field(default_factory=lambda: defaultdict(Counter))
     verbatims: list[Verbatim] = field(default_factory=list)
+    verbs: list[Verb] = field(default_factory=list)
+    comment_joins: list[CommentJoin] = field(default_factory=list)
     tabulars: list[Tabular] = field(default_factory=list)
     graphics: list[Graphic] = field(default_factory=list)
     containers: list[Container] = field(default_factory=list)
@@ -407,9 +431,7 @@ class _Analyzer:
             c = s[i]
             if c == "%":
                 # a comment eats its end of line and the next line's leading spaces
-                i = eol(s, i) + 1
-                while i < b and s[i] in " \t\r":
-                    i += 1
+                i = self.comment(i, b)
                 continue
             if c == "\\":
                 m = CMD_RE.match(s, i)
@@ -454,6 +476,20 @@ class _Analyzer:
                 continue
             self.add(c, i)
             i += 1
+
+    def comment(self, i: int, b: int) -> int:
+        """Skip the comment at ``s[i] == '%'``; record it when TeX joins the two lines."""
+        s = self.s
+        e = eol(s, i)
+        k = e + 1
+        while k < b and s[k] in " \t\r":
+            k += 1
+        keep = k >= b or s[k] == "\n"             # next line is blank: \par, the newline must stay
+        joins = self.info.comment_joins
+        joined = s[self.lm.start(self.line(i)):i].strip() != "" or (bool(joins) and joins[-1].end == i)
+        if joined and e < len(s):
+            joins.append(CommentJoin(i, e if keep else k, self.line(i), keep))
+        return k
 
     def control(self, m: re.Match, i: int, index_mode: bool) -> int:
         """Handle the control sequence matched at ``i``; return the next index."""
@@ -531,6 +567,8 @@ class _Analyzer:
         line = self.line(i)
         self.info.commands.append((cls or "unknown", name, line))
         self.sep()
+        if name == "verb":
+            return self.verb(i, j, line)
         if cls == "space":
             self.space()
         if cls == "definition":
@@ -553,7 +591,7 @@ class _Analyzer:
             self.info.skip_spans.append((j, k))
             return k
         try:
-            args, k = read_args(s, j, spec)
+            args, k = read_args(s, j, spec, verbatim=name == "url")
         except LatexError as e:
             self.error(f"\\{name}: {e}", i)
             return j
@@ -593,6 +631,23 @@ class _Analyzer:
         elif name == "caption":
             self.info.captions.append(line)
         return k
+
+    def verb(self, i: int, j: int, line: int) -> int:
+        r"""``\verb<d>text<d>`` / ``\verb*<d>text<d>``: no TeX interpretation inside."""
+        s = self.s
+        star = s[j - 1] == "*"                  # CMD_RE already consumed a ``*`` after the name
+        k = j
+        if k >= len(s) or s[k] in " \t\r\n":
+            raise LatexError("λείπει ο οριοθέτης", i)
+        e = s.find(s[k], k + 1)
+        nl = s.find("\n", k + 1)
+        if e < 0 or 0 <= nl < e:
+            raise LatexError("δεν κλείνει στην ίδια γραμμή", i)
+        text = s[k + 1:e]
+        self.add(text, k + 1, kind="code")
+        self.info.verbs.append(Verb(i, e + 1, k + 1, line, star, text))
+        self.sep()
+        return e + 1
 
     def begin(self, i: int, j: int) -> int:
         s = self.s
@@ -879,7 +934,7 @@ def convert_snippet(s: str, policy: Policy, lang: str) -> list[tuple] | None:
                 flush()
                 events.append(("xref", name, s[args[0].start:args[0].end].strip()))
             elif name == "url":
-                args, i = read_args(s, j, "M")
+                args, i = read_args(s, j, "M", verbatim=True)
                 flush()
                 events.append(("url", s[args[0].start:args[0].end]))
             elif name in FORMAT_TAGS:

@@ -10,12 +10,17 @@
     "lang": {"type": "string"},
     "source": {
       "type": "object",
-      "required": ["file", "sha256", "chars"],
+      "description": "All offsets (src.start / src.end) are Unicode code points into the decoded source text after BOM removal, CR characters included (CRLF is not normalised); lines are counted by LF.",
+      "required": ["file", "sha256", "chars", "bom", "newline", "position_unit"],
       "additionalProperties": false,
       "properties": {
         "file": {"type": ["string", "null"]},
-        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "chars": {"type": "integer"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$",
+                   "description": "SHA-256 of the exact input bytes (BOM and line endings included)."},
+        "chars": {"type": "integer", "description": "Code points of the decoded text after BOM removal."},
+        "bom": {"type": "boolean", "description": "The input started with a UTF-8 BOM (removed before analysis)."},
+        "newline": {"enum": ["LF", "CRLF", "mixed", "none"]},
+        "position_unit": {"const": "codepoint"},
         "pandoc": {"type": "string"}
       }
     },
@@ -105,6 +110,10 @@
         {"properties": {"t": {"enum": ["emph", "strong", "smallcaps", "u", "sup", "sub", "strike", "code"]},
                         "c": {"$ref": "#/$defs/inlines"}},
          "required": ["c"], "additionalProperties": false},
+        {"description": "\\verb: v is the text exactly as written between the delimiters (ordinary spaces); visible_space: \\verb* (TeX prints each space as U+2423).",
+         "properties": {"t": {"const": "code"}, "v": {"type": "string"}, "visible_space": {"type": "boolean"},
+                        "src": {"$ref": "#/$defs/src"}},
+         "required": ["v", "visible_space", "src"], "additionalProperties": false},
         {"properties": {"t": {"const": "link"}, "url": {"type": "string"}, "c": {"$ref": "#/$defs/inlines"}},
          "required": ["url", "c"], "additionalProperties": false},
         {"properties": {"t": {"const": "math"}, "mode": {"enum": ["inline", "display"]},

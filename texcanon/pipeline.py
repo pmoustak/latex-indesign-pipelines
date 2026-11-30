@@ -13,8 +13,10 @@ from .builder import Builder
 from .fidelity import check
 from .latex import SourceInfo, analyze
 from .policy import Policy, load_policy
-from .preprocess import Prepared, preprocess
+from .preprocess import MarkerCollisionError, Prepared, check_markers, preprocess  # noqa: F401 (re-exported)
 
+BOM = "﻿"
+CRLF = "\r\n"
 SCHEMA = json.loads(Path(__file__).with_name("canonical.schema.json").read_text(encoding="utf-8"))
 
 
@@ -27,8 +29,27 @@ class Result:
     prepared: Prepared
 
 
+def newline_kind(text: str) -> str:
+    """LF, CRLF, mixed or none (a lone CR counts as a kind of its own, hence "mixed")."""
+    crlf = text.count(CRLF)
+    lf = text.count("\n") - crlf
+    cr = text.count("\r") - crlf
+    kinds = [k for k, n in (("LF", lf), ("CRLF", crlf), ("CR", cr)) if n]
+    if not kinds:
+        return "none"
+    return kinds[0] if len(kinds) == 1 and kinds[0] != "CR" else "mixed"
+
+
 def convert(text: str, policy: Policy | None = None, exe: Path | None = None,
-            source: str | None = None, sha256: str | None = None) -> Result:
+            source: str | None = None) -> Result:
+    """``text`` is the decoded input.  One rule for the hash: SHA-256 of the exact input
+    bytes, i.e. ``text.encode("utf-8")`` (a leading U+FEFF is the BOM bytes).  The BOM is
+    then removed; every offset is a code point into the text that remains, CRs included."""
+    sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    bom = text.startswith(BOM)
+    if bom:
+        text = text[len(BOM):]
+    check_markers(text)                      # raises MarkerCollisionError before anything else
     policy = policy or load_policy()
     exe = exe or pandoc.find_pandoc()
     info = analyze(text, policy)
@@ -38,9 +59,9 @@ def convert(text: str, policy: Policy | None = None, exe: Path | None = None,
     builder = Builder(info, prep, policy)
     body = builder.build(ast)
     doc = {"texcanon": body["texcanon"], "lang": body["lang"],
-           "source": {"file": source,
-                      "sha256": sha256 or hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                      "chars": len(text), "pandoc": pandoc.pandoc_version(exe)},
+           "source": {"file": source, "sha256": sha256, "chars": len(text), "bom": bom,
+                      "newline": newline_kind(text), "position_unit": "codepoint",
+                      "pandoc": pandoc.pandoc_version(exe)},
            "blocks": body["blocks"]}
 
     fidelity = check(info, prep, doc)
@@ -70,13 +91,15 @@ def convert(text: str, policy: Policy | None = None, exe: Path | None = None,
             "empty_formatting_dropped": builder.empty_formats,
             "index_entries": len(info.indexes),
             "unmarked_lines": len(prep.unmarked_lines),
+            "comment_joins": len(prep.comment_joins),
+            "verbs": len(info.verbs),
         },
+        "comment_joins": prep.comment_joins,
     }
     return Result(doc, report, ok, info, prep)
 
 
 def convert_file(path: str | Path, policy: Policy | None = None, exe: Path | None = None) -> Result:
     path = Path(path)
-    raw = path.read_bytes()
-    text = raw.decode("utf-8-sig")
-    return convert(text, policy, exe, source=path.name, sha256=hashlib.sha256(raw).hexdigest())
+    # decode without dropping the BOM: convert() hashes these exact bytes and strips it itself
+    return convert(path.read_bytes().decode("utf-8"), policy, exe, source=path.name)

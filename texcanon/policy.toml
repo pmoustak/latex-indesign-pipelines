@@ -46,6 +46,7 @@ normalfont = ""
 sffamily = ""
 footnote = "OM"
 url = "M"
+verb = ""                   # \verb<d>text<d> / \verb*<d>text<d>: read by the analyzer itself (latex.Analyzer.verb)
 href = "mM"
 item = "O"
 caption = "OM"
