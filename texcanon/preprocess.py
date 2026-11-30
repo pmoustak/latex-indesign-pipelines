@@ -14,7 +14,9 @@ Other rewrites (all recorded, none of them touches content):
   code makes it swallow everything up to the next ``$`` (figures included);
 * container environments (``defarea``) become ``⟦BEGIN:k⟧ … ⟦END:k⟧`` paragraphs
   that the builder folds back into one element;
-* commands Pandoc renders as stray text (``\cline{3-5}`` → "3-5") are blanked.
+* commands Pandoc renders as stray text (``\cline{3-5}`` → "3-5") are blanked;
+* the control space ``\ `` becomes ``{} ``: Pandoc reads ``\ `` as a no-break
+  space, LaTeX prints an ordinary (breakable) one.
 """
 from __future__ import annotations
 
@@ -55,6 +57,11 @@ def preprocess(info: SourceInfo) -> Prepared:
 
     for a, b in info.strip_spans:
         edits.append((a, b, re.sub(r"[^\n]", " ", s[a:b])))
+    for off in info.control_spaces:
+        # "\ " is an ordinary interword space; Pandoc would emit a no-break space.
+        # "{}" keeps the space after a control word without changing what prints.
+        if not _inside(info.raw_spans, off, inclusive_start=True):
+            edits.append((off, off + 1, "{}"))
     for v in info.verbatims:
         edits.append((v.begin, v.content_start, "\\begin{verbatim}\n"))
         edits.append((v.end, v.end_after, "\\end{verbatim}"))

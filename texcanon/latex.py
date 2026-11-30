@@ -36,6 +36,15 @@ SINGLE_TEXT = {
 }
 
 
+# Commands that print fixed text.
+TEXT_COMMANDS = {"ldots": "…", "dots": "…", "LaTeX": "LaTeX", "TeX": "TeX",
+                 "textbackslash": "\\"}
+REF_COMMANDS = ("label", "ref", "pageref", "eqref")
+# TeX input ligatures of the text fonts (Ligatures=TeX), longest match first.
+LIGATURES = (("---", "—"), ("--", "–"), ("``", "“"), ("''", "”"),
+             ("`", "‘"), ("'", "’"))
+
+
 def nfc(s: str) -> str:
     return unicodedata.normalize("NFC", s)
 
@@ -230,6 +239,62 @@ class Container:
 
 
 @dataclass
+class PChar:
+    """One printed, non-whitespace character and the source span it comes from."""
+    ch: str
+    start: int
+    end: int
+    kind: str           # "text" | "math" | "code"
+    ws: bool            # real whitespace precedes it
+    brk: bool           # any token boundary (whitespace, command, brace) precedes it
+
+
+@dataclass
+class IndexEntry:
+    set: str
+    raw: str
+    line: int
+    start: int
+    end: int
+
+
+@dataclass
+class RefEntry:
+    kind: str           # "label" | "ref" | "pageref" | "eqref"
+    key: str
+    line: int
+
+
+def _single(c: PChar) -> bool:
+    return c.kind == "text" and c.end - c.start == 1
+
+
+def apply_ligatures(stream: list[PChar], counts: Counter) -> list[PChar]:
+    """Merge source-adjacent text characters into the character LaTeX prints."""
+    out: list[PChar] = []
+    i, n = 0, len(stream)
+    while i < n:
+        c = stream[i]
+        if _single(c) and c.ch in "-`'":
+            for seq, lig in LIGATURES:
+                run = stream[i:i + len(seq)]
+                if (len(run) == len(seq) and "".join(x.ch for x in run) == seq
+                        and all(_single(x) for x in run)
+                        and all(run[t].end == run[t + 1].start for t in range(len(run) - 1))):
+                    out.append(PChar(lig, run[0].start, run[-1].end, "text", c.ws, c.brk))
+                    counts[seq] += 1
+                    i += len(seq)
+                    break
+            else:
+                out.append(c)
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return out
+
+
+@dataclass
 class SourceInfo:
     text: str
     lines: LineMap
@@ -247,6 +312,13 @@ class SourceInfo:
     # line marker inside would end up in the text of e.g. an index term
     raw_spans: list[tuple[int, int]] = field(default_factory=list)
     errors: list[tuple[str, int]] = field(default_factory=list)
+    # what LaTeX prints, character by character (see PChar)
+    stream: list[PChar] = field(default_factory=list)
+    indexes: list[IndexEntry] = field(default_factory=list)
+    refs: list[RefEntry] = field(default_factory=list)
+    ligatures: Counter = field(default_factory=Counter)
+    # offsets of "\ " in text: Pandoc would make them no-break spaces
+    control_spaces: list[int] = field(default_factory=list)
 
 
 class _Analyzer:
@@ -260,16 +332,53 @@ class _Analyzer:
         self.open_tabular: list[tuple[int, int]] = []
         self.open_containers: list[Container] = []
         self.env_stack: list[tuple[str, int]] = []      # (name, offset of \begin)
+        self.kind = "text"          # "text", or "index" inside an \index argument
+        self.pending_ws = True
+        self.pending_brk = True
 
-    # -- content buffer
-    def add(self, text: str, off: int) -> None:
+    # -- content buffer (words) and printed stream
+    def add(self, text: str, off: int, kind: str | None = None, end: int | None = None) -> None:
+        kind = kind or self.kind
         for k, ch in enumerate(text):
             self.buf.append(ch)
             self.buf_off.append(off + k if len(text) > 1 else off)
+            if kind == "index":
+                continue                    # printed in the index, not here
+            if ch in " \t\r\n":
+                if kind == "text":
+                    self.pending_ws = self.pending_brk = True
+                continue
+            if end is not None:
+                self.emit(ch, off, end, kind)
+            else:
+                a = off + k if len(text) > 1 else off
+                self.emit(ch, a, a + 1, kind)
+
+    def emit(self, ch: str, a: int, b: int, kind: str) -> None:
+        self.info.stream.append(PChar(ch, a, b, kind, self.pending_ws, self.pending_brk))
+        self.pending_ws = self.pending_brk = False
 
     def sep(self) -> None:
         self.buf.append(" ")
         self.buf_off.append(-1)
+        self.pending_brk = True
+
+    def space(self) -> None:
+        """Printed whitespace that is not a source space (``\\ ``, ``\\\\``, ``\\quad``)."""
+        self.sep()
+        if self.kind != "index":
+            self.pending_ws = True
+
+    def swallow(self, i: int) -> int:
+        """TeX skips the spaces, and one end of line, after a control word."""
+        s, n = self.s, len(self.s)
+        while i < n and s[i] in " \t\r":
+            i += 1
+        if i < n and s[i] == "\n":
+            i += 1
+            while i < n and s[i] in " \t\r":
+                i += 1
+        return i
 
     def line(self, off: int) -> int:
         return self.lm.line(off)
@@ -280,6 +389,7 @@ class _Analyzer:
     # -- main loop
     def run(self) -> SourceInfo:
         self.scan(0, len(self.s))
+        self.info.stream = apply_ligatures(self.info.stream, self.info.ligatures)
         joined = "".join(self.buf)
         for m in WORD_RE.finditer(joined):
             off = self.buf_off[m.start()]
@@ -296,7 +406,10 @@ class _Analyzer:
         while i < b:
             c = s[i]
             if c == "%":
-                i = eol(s, i)
+                # a comment eats its end of line and the next line's leading spaces
+                i = eol(s, i) + 1
+                while i < b and s[i] in " \t\r":
+                    i += 1
                 continue
             if c == "\\":
                 m = CMD_RE.match(s, i)
@@ -316,8 +429,16 @@ class _Analyzer:
                 else:
                     i = self.math(i + 1, find_unescaped(s, "$", i + 1), 1, i)
                 continue
-            if c in "{}~":
+            if c in "{}":
                 self.sep()
+                i += 1
+                continue
+            if c == "~":
+                self.add(" ", i)
+                i += 1
+                continue
+            if c == "&" and self.open_tabular:
+                self.space()                # cell separator, not text
                 i += 1
                 continue
             if index_mode and c == "|":
@@ -352,20 +473,29 @@ class _Analyzer:
         if ch in ACCENTS:
             return self.accent(ch, j, i)
         if ch == "\\":
-            self.sep()
-            if s[j:j + 1] == "[":
-                _, _, k = read_opt(s, j)
-                self.info.skip_spans.append((j, k))
-                return k
+            self.space()
+            # like LaTeX's \@ifnextchar, look past spaces for * and [..]
+            k = skip_ws(s, j)
+            if s[k:k + 1] == "*":
+                j = k + 1
+                k = skip_ws(s, j)
+            if s[k:k + 1] == "[":
+                _, _, e = read_opt(s, k)
+                self.info.skip_spans.append((k, e))
+                return e
             return j
+        if ch in " \t\n" and self.kind == "text":
+            self.info.control_spaces.append(i)
         t = SINGLE_TEXT.get(ch, " ")
         if t == " ":
-            self.sep()
+            self.space()
         elif t:
-            self.add(t, i)
+            self.add(t, i, end=j)
         return j
 
-    def math(self, a: int, k: int, dlen: int, start: int) -> int:
+    def math(self, a: int, k: int, dlen: int, start: int, whole: bool = False) -> int:
+        """Math from ``a`` to ``k``; ``whole``: the formula includes its delimiters
+        (environments: ``\\begin{align}`` decides the layout of the formula)."""
         if k < 0:
             self.error("Μαθηματικά που δεν κλείνουν", start)
             return len(self.s)
@@ -375,6 +505,10 @@ class _Analyzer:
         for off, ch in enumerate(cleaned):
             self.buf.append(ch)
             self.buf_off.append(a + off if ch != " " else -1)
+        if self.kind != "index":
+            for off in (range(start, k + dlen) if whole else range(a, k)):
+                if not self.s[off].isspace():
+                    self.emit(self.s[off], off, off + 1, "math")
         self.sep()
         return k + dlen
 
@@ -388,7 +522,7 @@ class _Analyzer:
             base = s[j:k]
         text = accented(ch, base)
         if text:
-            self.add(text, i)
+            self.add(text, i, end=k)
         return k
 
     def command(self, name: str, i: int, j: int, index_mode: bool) -> int:
@@ -397,6 +531,8 @@ class _Analyzer:
         line = self.line(i)
         self.info.commands.append((cls or "unknown", name, line))
         self.sep()
+        if cls == "space":
+            self.space()
         if cls == "definition":
             k = skip_ws(s, j)
             if s.startswith("\\", k):
@@ -429,8 +565,27 @@ class _Analyzer:
             else:
                 if cls == "custom":
                     self.info.raw_spans.append((arg.start, arg.end))
+                if name == "url":
+                    # \url prints its argument verbatim (no ligatures, ~ is a tilde)
+                    self.add(s[arg.start:arg.end], arg.start, kind="url" if self.kind == "text" else None)
+                    self.sep()
+                    continue
+                saved = self.kind
+                if name == "index":
+                    self.kind = "index"
                 self.scan(arg.start, arg.end, index_mode or name == "index")
+                self.kind = saved
                 self.sep()
+        if name == "index" and len(args) == 2:
+            self.info.indexes.append(IndexEntry(s[args[0].start:args[0].end].strip(),
+                                                s[args[1].start:args[1].end], line,
+                                                args[1].start, args[1].end))
+        elif name in REF_COMMANDS and args:
+            self.info.refs.append(RefEntry(name, s[args[0].start:args[0].end].strip(), line))
+        if name in TEXT_COMMANDS:
+            self.add(TEXT_COMMANDS[name], i, end=k)
+        if k == j:
+            k = self.swallow(k)
         if name == "includegraphics":
             opts = next((s[a.start:a.end] for a in args if a.kind == "o"), None)
             path = next((s[a.start:a.end] for a in args if a.kind == "m"), "")
@@ -474,7 +629,7 @@ class _Analyzer:
             else:
                 cstart = min(line_end + 1, e)
             self.sep()
-            self.add(s[cstart:e], cstart)
+            self.add(s[cstart:e], cstart, kind="code")
             self.sep()
             self.info.verbatims.append(Verbatim(
                 name, i, line, opts, cstart, self.line(cstart), e, e + len(endtok), self.line(e)))
@@ -483,7 +638,7 @@ class _Analyzer:
             endtok = "\\end{" + name + "}"
             e = s.find(endtok, k)
             # the span must include \end{...}, or a line marker lands inside the math
-            return self.math(k, e, len(endtok), i)
+            return self.math(k, e, len(endtok), i, whole=True)
         self.env_stack.append((name, i))
         try:
             args, k = read_args(s, k, env.get("args", "") if env else "")

@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://propobos.gr/texcanon/canonical-0.1.json",
+  "title": "texcanon canonical document 0.1",
+  "type": "object",
+  "required": ["texcanon", "lang", "blocks", "source"],
+  "additionalProperties": false,
+  "properties": {
+    "texcanon": {"const": "0.1"},
+    "lang": {"type": "string"},
+    "source": {
+      "type": "object",
+      "required": ["file", "sha256", "chars"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {"type": ["string", "null"]},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "chars": {"type": "integer"},
+        "pandoc": {"type": "string"}
+      }
+    },
+    "blocks": {"$ref": "#/$defs/blocks"}
+  },
+  "$defs": {
+    "src": {
+      "type": "object",
+      "required": ["line"],
+      "additionalProperties": false,
+      "properties": {
+        "line": {"type": "integer", "minimum": 0},
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 0}
+      }
+    },
+    "blocks": {"type": "array", "items": {"$ref": "#/$defs/block"}},
+    "inlines": {"type": "array", "items": {"$ref": "#/$defs/inline"}},
+    "maybeInlines": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/inlines"}]},
+    "block": {
+      "type": "object",
+      "required": ["type"],
+      "oneOf": [
+        {"properties": {"type": {"enum": ["para", "marks"]}, "src": {"$ref": "#/$defs/src"},
+                        "content": {"$ref": "#/$defs/inlines"}},
+         "required": ["src", "content"], "additionalProperties": false},
+        {"properties": {"type": {"const": "heading"}, "level": {"type": "integer"},
+                        "command": {"type": ["string", "null"]}, "src": {"$ref": "#/$defs/src"},
+                        "content": {"$ref": "#/$defs/inlines"}},
+         "required": ["level", "command", "src", "content"], "additionalProperties": false},
+        {"properties": {"type": {"const": "list"}, "ordered": {"type": "boolean"}, "start": {"type": "integer"},
+                        "src": {"$ref": "#/$defs/src"},
+                        "items": {"type": "array", "items": {"$ref": "#/$defs/blocks"}}},
+         "required": ["ordered", "src", "items"], "additionalProperties": false},
+        {"properties": {"type": {"const": "container"}, "env": {"type": "string"}, "element": {"type": "string"},
+                        "src": {"$ref": "#/$defs/src"}, "title": {"$ref": "#/$defs/inlines"},
+                        "blocks": {"$ref": "#/$defs/blocks"}},
+         "required": ["env", "element", "src", "title", "blocks"], "additionalProperties": false},
+        {"properties": {"type": {"enum": ["group", "quote"]}, "env": {"type": ["string", "null"]},
+                        "src": {"$ref": "#/$defs/src"}, "blocks": {"$ref": "#/$defs/blocks"}},
+         "required": ["src", "blocks"], "additionalProperties": false},
+        {"properties": {"type": {"const": "deflist"}, "src": {"$ref": "#/$defs/src"},
+                        "items": {"type": "array", "items": {"type": "object", "required": ["term", "defs"],
+                          "additionalProperties": false,
+                          "properties": {"term": {"$ref": "#/$defs/inlines"},
+                                         "defs": {"type": "array", "items": {"$ref": "#/$defs/blocks"}}}}}},
+         "required": ["src", "items"], "additionalProperties": false},
+        {"properties": {"type": {"const": "figure"}, "src": {"$ref": "#/$defs/src"},
+                        "blocks": {"$ref": "#/$defs/blocks"},
+                        "short_caption": {"$ref": "#/$defs/maybeInlines"},
+                        "caption": {"$ref": "#/$defs/maybeInlines"}},
+         "required": ["src", "blocks", "short_caption", "caption"], "additionalProperties": false},
+        {"properties": {"type": {"const": "table"}, "src": {"$ref": "#/$defs/src"},
+                        "short_caption": {"$ref": "#/$defs/maybeInlines"},
+                        "caption": {"$ref": "#/$defs/maybeInlines"},
+                        "columns": {"type": "array", "items": {"type": "string"}},
+                        "rows": {"type": "array", "items": {"$ref": "#/$defs/row"}}},
+         "required": ["src", "short_caption", "caption", "columns", "rows"], "additionalProperties": false},
+        {"properties": {"type": {"const": "code"}, "env": {"type": ["string", "null"]},
+                        "options": {"type": ["string", "null"]}, "src": {"$ref": "#/$defs/src"},
+                        "text": {"type": "string"}},
+         "required": ["env", "options", "src", "text"], "additionalProperties": false},
+        {"properties": {"type": {"const": "rule"}, "src": {"$ref": "#/$defs/src"}},
+         "required": ["src"], "additionalProperties": false},
+        {"properties": {"type": {"const": "raw"}, "src": {"$ref": "#/$defs/src"}, "pandoc": {"type": "string"}},
+         "required": ["src"], "additionalProperties": false}
+      ]
+    },
+    "row": {
+      "type": "object", "required": ["src", "head", "cells"], "additionalProperties": false,
+      "properties": {
+        "src": {"$ref": "#/$defs/src"},
+        "head": {"type": "boolean"},
+        "cells": {"type": "array", "items": {
+          "type": "object", "required": ["align", "rowspan", "colspan", "blocks"], "additionalProperties": false,
+          "properties": {"align": {"type": "string"}, "rowspan": {"type": "integer"},
+                         "colspan": {"type": "integer"}, "blocks": {"$ref": "#/$defs/blocks"}}}}
+      }
+    },
+    "inline": {
+      "type": "object",
+      "required": ["t"],
+      "oneOf": [
+        {"properties": {"t": {"const": "text"}, "v": {"type": "string", "minLength": 1},
+                        "lang": {"type": "string"}, "src": {"$ref": "#/$defs/src"}},
+         "required": ["v", "lang", "src"], "additionalProperties": false},
+        {"properties": {"t": {"enum": ["emph", "strong", "smallcaps", "u", "sup", "sub", "strike", "code"]},
+                        "c": {"$ref": "#/$defs/inlines"}},
+         "required": ["c"], "additionalProperties": false},
+        {"properties": {"t": {"const": "link"}, "url": {"type": "string"}, "c": {"$ref": "#/$defs/inlines"}},
+         "required": ["url", "c"], "additionalProperties": false},
+        {"properties": {"t": {"const": "math"}, "mode": {"enum": ["inline", "display"]},
+                        "tex": {"type": "string"}, "src": {"$ref": "#/$defs/src"}},
+         "required": ["mode", "tex", "src"], "additionalProperties": false},
+        {"properties": {"t": {"const": "url"}, "v": {"type": "string"}, "src": {"$ref": "#/$defs/src"}},
+         "required": ["v", "src"], "additionalProperties": false},
+        {"properties": {"t": {"const": "note"}, "src": {"$ref": "#/$defs/src"}, "blocks": {"$ref": "#/$defs/blocks"}},
+         "required": ["src", "blocks"], "additionalProperties": false},
+        {"properties": {"t": {"const": "image"}, "path": {"type": "string"}, "options": {"type": ["string", "null"]},
+                        "src": {"$ref": "#/$defs/src"}},
+         "required": ["path", "options", "src"], "additionalProperties": false},
+        {"properties": {"t": {"const": "index"}, "set": {"type": "string"}, "raw": {"type": "string"},
+                        "src": {"$ref": "#/$defs/src"},
+                        "levels": {"type": "array", "items": {"type": "object", "required": ["text", "sort"],
+                          "additionalProperties": false,
+                          "properties": {"text": {"type": "string"}, "sort": {"type": ["string", "null"]}}}},
+                        "range": {"enum": ["open", "close"]}, "encap": {"type": "string"},
+                        "see": {"type": "string"}, "see_kind": {"enum": ["see", "seealso"]}},
+         "required": ["set", "raw", "src"], "additionalProperties": false},
+        {"properties": {"t": {"const": "anchor"}, "id": {"type": "string"}, "src": {"$ref": "#/$defs/src"}},
+         "required": ["id", "src"], "additionalProperties": false},
+        {"properties": {"t": {"const": "xref"}, "kind": {"enum": ["ref", "pageref", "eqref"]},
+                        "target": {"type": "string"}, "src": {"$ref": "#/$defs/src"}},
+         "required": ["kind", "target", "src"], "additionalProperties": false},
+        {"properties": {"t": {"const": "break"}}, "additionalProperties": false},
+        {"properties": {"t": {"const": "raw"}, "tex": {"type": "string"}, "pandoc": {"type": "string"},
+                        "src": {"$ref": "#/$defs/src"}},
+         "required": ["tex"], "additionalProperties": false}
+      ]
+    }
+  }
+}
