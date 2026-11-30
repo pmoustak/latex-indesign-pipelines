@@ -1,0 +1,2 @@
+# Test sources must keep their exact bytes (hashes, offsets, CRLF handling are tested).
+tests/fixtures/** -text

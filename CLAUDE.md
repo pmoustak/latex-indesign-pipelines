@@ -17,7 +17,8 @@ Pipeline που μετατρέπει ελληνικά ακαδημαϊκά βι�
 | Τι | Πού |
 |---|---|
 | Repository | `C:\Users\User1\Desktop\Peri-M\La2X2In\latex-indesign-pipelines` (branch εργασίας `texcanon-builder`) |
-| Python | `.venv\Scripts\python.exe` (3.13). Τα `python`/`py` στο PATH **δεν** λειτουργούν |
+| Python | `.venv\Scripts\python.exe` (3.13) και `.venv314\Scripts\python.exe` (3.14, στόχος, `.python-version`). Τα tests πρέπει να περνούν και στις δύο. Τα `python`/`py` στο PATH **δεν** λειτουργούν |
+| Εξαρτήσεις | `pyproject.toml` (μόνο `jsonschema`, και για dev `pytest`, `pypdf`) + `uv.lock` με hashes. Περιβάλλον 3.14: `$env:UV_PROJECT_ENVIRONMENT=".venv314"; uv sync --frozen --extra dev`. Το `requirements-lock.txt` βγαίνει με `uv export` |
 | Pandoc | `..\tools\pandoc-3.14\pandoc.exe`, κλειδωμένο με `tools/pandoc.lock.toml` (έκδοση και sha256) |
 | TeX Live 2026 | `C:\texlive\2026\bin\windows\` (**όχι** στο PATH, πάντα με απόλυτη διαδρομή) |
 | Πηγή βιβλίου (μόνο ανάγνωση) | `..\book-src\` (από το zip στο `..\`). Κύριο αρχείο `DS_book.tex`, κεφάλαια `Chapters\...` |

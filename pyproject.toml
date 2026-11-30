@@ -1,3 +1,32 @@
+[project]
+name = "texcanon"
+version = "0.2.0"
+description = "LaTeX → canonical JSON → InDesign for Greek academic books, with proof that the text is unchanged"
+readme = "CLAUDE.md"
+requires-python = ">=3.13"
+dependencies = [
+    "jsonschema>=4.26,<5",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.2,<10",
+    "pypdf>=7.1,<8",          # reading the reference PDF (refbuild, QA verification)
+]
+
+[project.scripts]
+texcanon = "texcanon.__main__:main"
+
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["texcanon"]
+
+[tool.setuptools.package-data]
+texcanon = ["policy.toml", "canonical.schema.json"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
