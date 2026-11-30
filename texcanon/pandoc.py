@@ -1,15 +1,20 @@
 """Running Pandoc (LaTeX → Pandoc JSON AST)."""
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 READER = "latex+raw_tex-auto_identifiers"
 REPO_ROOT = Path(__file__).resolve().parent.parent
+LOCK = REPO_ROOT / "tools" / "pandoc.lock.toml"
+DEFAULT_TIMEOUT = 120.0
 
 
 class PandocError(RuntimeError):
@@ -23,8 +28,32 @@ def tool_dirs(tools: Path) -> list[Path]:
     return sorted((d for d in tools.glob("pandoc-*") if d.is_dir()), key=version, reverse=True)
 
 
-def find_pandoc(configured: str | None = None, base: Path | None = None) -> Path:
-    """Configured path → $TEXCANON_PANDOC → La2X2In/tools/pandoc-*/ → PATH."""
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verify(exe: Path, lock: Path = LOCK) -> None:
+    """Refuse any Pandoc whose version or sha256 differs from the lock file."""
+    want = tomllib.loads(Path(lock).read_text(encoding="utf-8"))
+    got_version = pandoc_version(exe)
+    if got_version != want["version"]:
+        raise PandocError(f"Pandoc {got_version} στο {exe}, το lock ζητά {want['version']} ({lock}).")
+    got_sha = _sha256(Path(exe))
+    if got_sha != want["sha256"].lower():
+        raise PandocError(f"Το sha256 του {exe} ({got_sha}) δεν ταιριάζει με το lock ({lock}).")
+
+
+def find_pandoc(configured: str | None = None, base: Path | None = None,
+                lock: Path | None = LOCK) -> Path:
+    """Configured path → $TEXCANON_PANDOC → La2X2In/tools/pandoc-*/ → PATH.
+
+    The first existing candidate is verified against ``lock`` (version + sha256);
+    pass ``lock=None`` to skip the check.
+    """
     candidates: list[Path] = []
     if configured:
         p = Path(configured)
@@ -40,20 +69,28 @@ def find_pandoc(configured: str | None = None, base: Path | None = None) -> Path
         candidates.append(Path(found))
     for c in candidates:
         if c.is_file():
-            return c.resolve()
+            exe = c.resolve()
+            if lock is not None and Path(lock).is_file():
+                verify(exe, lock)
+            return exe
     raise PandocError("Δεν βρέθηκε το Pandoc (ούτε στο La2X2In/tools ούτε στο PATH).")
 
 
+@functools.lru_cache(maxsize=None)
 def pandoc_version(exe: Path) -> str:
-    out = subprocess.run([str(exe), "--version"], capture_output=True, check=True).stdout
+    """Version string of ``exe``; Pandoc is asked once per path per process."""
+    out = subprocess.run([str(exe), "--version"], capture_output=True, check=True,
+                         timeout=DEFAULT_TIMEOUT).stdout
     return out.decode("utf-8", "replace").splitlines()[0].split()[-1]
 
 
-def latex_to_ast(exe: Path, text: str) -> tuple[dict, list[str]]:
-    proc = subprocess.run(
-        [str(exe), "-f", READER, "-t", "json"],
-        input=text.encode("utf-8"), capture_output=True,
-    )
+def latex_to_ast(exe: Path, text: str, timeout: float = DEFAULT_TIMEOUT) -> tuple[dict, list[str]]:
+    """Run Pandoc sandboxed (no file or network access) with a time limit."""
+    args = [str(exe), "--sandbox", "-f", READER, "-t", "json"]
+    try:
+        proc = subprocess.run(args, input=text.encode("utf-8"), capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise PandocError(f"Το Pandoc ξεπέρασε το όριο χρόνου (timeout {timeout} s).") from None
     warnings = [ln for ln in proc.stderr.decode("utf-8", "replace").splitlines() if ln.strip()]
     if proc.returncode != 0:
         raise PandocError("Το Pandoc απέτυχε: " + " | ".join(warnings[:5]))

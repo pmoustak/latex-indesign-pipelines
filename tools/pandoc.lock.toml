@@ -1,0 +1,4 @@
+# The only Pandoc texcanon accepts (checked by texcanon.pandoc.find_pandoc).
+# Windows x86_64 build, La2X2In/tools/pandoc-3.14/pandoc.exe
+version = "3.14"
+sha256 = "81b551129ae36faa420e07223390252547af92e00e2cc570bc57fee61ccbc623"
