@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from texcanon import pandoc
+from texcanon import pandoc, qa
 from texcanon.pipeline import convert_file
 
 C01 = Path(__file__).resolve().parents[2] / "c01.tex"
@@ -21,5 +21,5 @@ def test_c01_text_is_reproduced_exactly():
     assert f["ok"], {k: f[k] for k in ("mismatches", "whitespace", "sequences")}
     assert f["chars"] == f["doc_chars"] > 70000
     assert res.report["schema_errors"] == []
-    # only source defects remain (placeholders, the stray "." after a caption)
-    assert {i["code"] for i in res.report["issues"]} <= {"PLACEHOLDER", "TEXT_IN_FIGURE"}
+    # only source defects remain: QA findings (placeholders, ...), the stray "." after a caption
+    assert {i["code"] for i in res.report["issues"]} <= set(qa.KINDS) | {"TEXT_IN_FIGURE"}

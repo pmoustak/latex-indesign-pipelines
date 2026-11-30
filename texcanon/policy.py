@@ -10,6 +10,7 @@ DEFAULT_POLICY = Path(__file__).with_name("policy.toml")
 CLASSES = ("content", "custom", "layout", "space", "definition")
 ENV_CLASSES = ("content", "tabular", "verbatim", "container", "math")
 ARG_LETTERS = frozenset("sOoMm")
+QA_LEVELS = ("error", "warning", "info")
 
 
 class PolicyError(ValueError):
@@ -30,6 +31,7 @@ class Policy:
     strip: dict[str, str]                          # name -> argspec
     environments: dict[str, dict] = field(default_factory=dict)
     placeholders: list[str] = field(default_factory=list)
+    qa_levels: dict[str, str] = field(default_factory=dict)    # QA code -> error|warning|info
 
     def command(self, name: str) -> tuple[str | None, str]:
         return self.commands.get(name, (None, ""))
@@ -60,6 +62,10 @@ def load_policy(path: str | Path | None = None) -> Policy:
         if not isinstance(env, dict) or env.get("class") not in ENV_CLASSES:
             raise PolicyError(f"Περιβάλλον {name}: η class πρέπει να είναι μία από {ENV_CLASSES}")
         _check_spec(f"Περιβάλλον {name}", env.get("args", ""))
+    qa_levels = dict(data.get("qa", {}).get("levels", {}))
+    for code, level in qa_levels.items():
+        if level not in QA_LEVELS:
+            raise PolicyError(f"[qa.levels] {code}: το επίπεδο πρέπει να είναι ένα από {QA_LEVELS}")
     lang = data.get("language", {})
     return Policy(
         base_lang=lang.get("base", "el"),
@@ -69,4 +75,5 @@ def load_policy(path: str | Path | None = None) -> Policy:
         strip=strip,
         environments=environments,
         placeholders=list(data.get("qa", {}).get("placeholders", [])),
+        qa_levels=qa_levels,
     )

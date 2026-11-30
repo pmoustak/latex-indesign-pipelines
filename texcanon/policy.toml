@@ -161,3 +161,15 @@ displaymath = { class = "math" }
 [qa]
 # Text that must never reach print.
 placeholders = ["List of figure caption goes here", "caption goes here", "TODO", "XXX"]
+
+[qa.levels]
+# error | warning | info.  Only "error" fails the gate (ok = false / CLI exit code 1).
+PLACEHOLDER = "warning"
+SLASH_ALTERNATIVE = "warning"
+LATIN_IN_GREEK = "warning"
+GREEK_IN_ENGLISH = "error"
+SWITCH_EATS_SPACE = "warning"
+INDEX_RANGE = "warning"
+INDEX_EMPTY = "warning"
+URL_SPACE = "warning"
+EMPTY_FORMAT = "info"
