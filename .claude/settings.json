@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/handover_check.py\"",
+            "timeout": 30,
+            "statusMessage": "Έλεγχος παράδοσης (CHANGELOG)"
+          }
+        ]
+      }
+    ]
+  }
+}
