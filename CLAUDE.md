@@ -18,7 +18,7 @@ Pipeline που μετατρέπει ελληνικά ακαδημαϊκά βι�
 |---|---|
 | Repository | `C:\Users\User1\Desktop\Peri-M\La2X2In\latex-indesign-pipelines` (branch εργασίας `texcanon-builder`) |
 | Python | `.venv\Scripts\python.exe` (3.13) και `.venv314\Scripts\python.exe` (3.14, στόχος, `.python-version`). Τα tests πρέπει να περνούν και στις δύο. Τα `python`/`py` στο PATH **δεν** λειτουργούν |
-| Εξαρτήσεις | `pyproject.toml` (μόνο `jsonschema`, και για dev `pytest`, `pypdf`) + `uv.lock` με hashes. Περιβάλλον 3.14: `$env:UV_PROJECT_ENVIRONMENT=".venv314"; uv sync --frozen --extra dev`. Το `requirements-lock.txt` βγαίνει με `uv export` |
+| Εξαρτήσεις | `pyproject.toml` (μόνο `jsonschema`, και για dev `pytest`, `pypdf`, `hypothesis`) + `uv.lock` με hashes. Περιβάλλον 3.14: `$env:UV_PROJECT_ENVIRONMENT=".venv314"; uv sync --frozen --extra dev`. Το `requirements-lock.txt` βγαίνει με `uv export` |
 | Pandoc | `..\tools\pandoc-3.14\pandoc.exe`, κλειδωμένο με `tools/pandoc.lock.toml` (έκδοση και sha256) |
 | TeX Live 2026 | `C:\texlive\2026\bin\windows\` (**όχι** στο PATH, πάντα με απόλυτη διαδρομή) |
 | Πηγή βιβλίου (μόνο ανάγνωση) | `..\book-src\` (από το zip στο `..\`). Κύριο αρχείο `DS_book.tex`, κεφάλαια `Chapters\...` |
@@ -41,7 +41,7 @@ Pipeline που μετατρέπει ελληνικά ακαδημαϊκά βι�
 - `preprocess.py`: σημάδια γραμμών `⟦L…⟧` πριν από το Pandoc.
 - `pandoc.py`: εκτέλεση του Pandoc με sandbox, timeout και κλείδωμα.
 - `builder.py`: Pandoc AST → canonical JSON.
-- `fidelity.py`: σύγκριση ροής πηγής ↔ canonical.
+- `fidelity.py`: σύγκριση ροής πηγής ↔ canonical. **Ολική στοίχιση:** μία ακολουθία (χαρακτήρες και δείκτες) με τη σειρά ανάγνωσης πρέπει να είναι ίση με της πηγής, κενά αυστηρά, και μόνη ονομαστική εξαίρεση οι λεζάντες floats. Ό,τι άλλο μετακινείται ή αλλάζει αποτυγχάνει. Στη ροή μπαίνουν και δείκτες δομής (υποσημείωση, επικεφαλίδα, λίστα, πίνακας, σύνδεσμος), και κάθε αρχή μπλοκ πρέπει να πέφτει σε όριο της πηγής του ίδιου είδους (κενή γραμμή, `\item`, `&`, `\`).
 - `qa.py`: ευρήματα QA (editorial/markup). Μόνο αναφέρει.
 - `pipeline.py`: `convert` / `convert_file`.
 - `policy.toml`: πώς αντιμετωπίζεται κάθε εντολή LaTeX και τα επίπεδα QA.

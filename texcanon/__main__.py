@@ -35,7 +35,7 @@ def _summary(report: dict) -> str:
         f"Πιστότητα: {'OK' if f['ok'] else 'ΑΠΟΤΥΧΙΑ'} — {f['chars']} τυπωμένοι χαρακτήρες πηγής, "
         f"{f['doc_chars']} στο έγγραφο, {f['segments']} τμήματα",
         f"  διαφορές χαρακτήρων: {f['mismatch_count']}, διαφορές κενών: {f['whitespace_count']}, "
-        f"διαφορές λιστών (ευρετήριο/παραπομπές/εικόνες): {len(f['sequences'])}",
+        f"προβλήματα λεζαντών/κώδικα: {len(f['sequences'])}",
         f"Schema: {'OK' if not report['schema_errors'] else str(len(report['schema_errors'])) + ' σφάλματα'}",
     ]
     by = Counter((i["level"], i["code"]) for i in report["issues"])

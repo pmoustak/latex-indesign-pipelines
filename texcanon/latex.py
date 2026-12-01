@@ -245,6 +245,7 @@ class Graphic:
     path: str
     options: str | None
     line: int
+    start: int = -1     # offset of the command
 
 
 @dataclass
@@ -269,6 +270,8 @@ class PChar:
     kind: str           # "text" | "math" | "code"
     ws: bool            # real whitespace precedes it
     brk: bool           # any token boundary (whitespace, command, brace) precedes it
+    hb: int = 0         # structural boundaries (HB_* bits) between the previous printed character and this one
+    mode: str = ""      # math only: "inline" | "display"
 
 
 @dataclass
@@ -285,6 +288,8 @@ class RefEntry:
     kind: str           # "label" | "ref" | "pageref" | "eqref"
     key: str
     line: int
+    start: int = -1     # offset of the command
+    float_begin: int = -1   # \label standing directly in a figure: offset of that begin{figure}
 
 
 def _single(c: PChar) -> bool:
@@ -303,7 +308,7 @@ def apply_ligatures(stream: list[PChar], counts: Counter) -> list[PChar]:
                 if (len(run) == len(seq) and "".join(x.ch for x in run) == seq
                         and all(_single(x) for x in run)
                         and all(run[t].end == run[t + 1].start for t in range(len(run) - 1))):
-                    out.append(PChar(lig, run[0].start, run[-1].end, "text", c.ws, c.brk))
+                    out.append(PChar(lig, run[0].start, run[-1].end, "text", c.ws, c.brk, c.hb))
                     counts[seq] += 1
                     i += len(seq)
                     break
@@ -314,6 +319,47 @@ def apply_ligatures(stream: list[PChar], counts: Counter) -> list[PChar]:
         out.append(c)
         i += 1
     return out
+
+
+FLOAT_ENV_RE = re.compile(r"(?:figure|table)$")
+
+
+HB_START = 1      # start of the document
+HB_PAR = 2        # blank line or \par
+HB_ITEM = 4       # \item
+HB_CELL = 8       # & in a tabular
+HB_ROW = 16       # \\ in a tabular
+HB_NOTE = 32      # first character of a footnote text
+HB_BRK = 64       # \\ outside a tabular, \newline, \linebreak
+HB_ENV = 128      # \begin / \end of an environment, heading or caption command: a block MAY start here
+
+# Pandoc's header level of each heading command: \section is level 1, unless the file has a
+# \chapter, which is then level 1 and pushes every other command one level down.
+HEADING_LEVEL = {"chapter": 1, "section": 1, "subsection": 2, "subsubsection": 3, "paragraph": 4}
+LIST_ENVS = {"itemize": "bullet", "enumerate": "ordered", "description": "def"}
+SPACING_LAYOUT = frozenset({"hfill", "hspace", "phantom", "hphantom"})   # layout commands that print a gap
+URL_ESCAPABLE = "%#&_~^{}$"
+
+
+def unescape_url(s: str) -> str:
+    r"""What ``\url`` / ``\href`` print or link: a backslash before a special character is dropped."""
+    out, i = [], 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] in URL_ESCAPABLE:
+            out.append(s[i + 1])
+            i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def verbatim_text(info: "SourceInfo", v: Verbatim) -> str:
+    r"""The text of a verbatim environment as the canonical document keeps it (the last
+    line break and the blanks before ``\end`` are not part of it; CRLF line ends are LF, as
+    TeX prints no CR).  Builder and fidelity check share this one expression."""
+    text = info.text[v.content_start:v.end].replace("\r\n", "\n")
+    return re.sub(r"\n[ \t]*\Z", "", text)
 
 
 @dataclass
@@ -329,6 +375,11 @@ class SourceInfo:
     graphics: list[Graphic] = field(default_factory=list)
     containers: list[Container] = field(default_factory=list)
     captions: list[int] = field(default_factory=list)
+    # per \caption, in source order: the spans of its printed arguments ([short] and {long})
+    caption_args: list[list[tuple[int, int]]] = field(default_factory=list)
+    # per \caption: (offset of \begin, offset of \end) of the innermost figure/table-like
+    # environment around it, (-1, -1) when it stands in none, (begin, -1) when never closed
+    caption_floats: list[tuple[int, int]] = field(default_factory=list)
     skip_spans: list[tuple[int, int]] = field(default_factory=list)
     math_spans: list[tuple[int, int]] = field(default_factory=list)
     strip_spans: list[tuple[int, int]] = field(default_factory=list)
@@ -340,6 +391,10 @@ class SourceInfo:
     stream: list[PChar] = field(default_factory=list)
     indexes: list[IndexEntry] = field(default_factory=list)
     refs: list[RefEntry] = field(default_factory=list)
+    # zero-width structural markers of the printed sequence: (offset, kind, payload) for
+    # headings, lists, tables, links and the two ends of every footnote text
+    marks: list[tuple[int, str, str]] = field(default_factory=list)
+    float_ends: dict[int, int] = field(default_factory=dict)    # begin{figure} offset -> its \end offset
     ligatures: Counter = field(default_factory=Counter)
     # offsets of "\ " in text: Pandoc would make them no-break spaces
     control_spaces: list[int] = field(default_factory=list)
@@ -356,9 +411,13 @@ class _Analyzer:
         self.open_tabular: list[tuple[int, int]] = []
         self.open_containers: list[Container] = []
         self.env_stack: list[tuple[str, int]] = []      # (name, offset of \begin)
+        self.float_captions: dict[int, list[int]] = {}  # \begin offset of an open float -> its captions
         self.kind = "text"          # "text", or "index" inside an \index argument
         self.pending_ws = True
         self.pending_brk = True
+        self.pending_hb = HB_START
+        self.caption_end = -1       # offset after the last \caption
+        self.nl = 0                 # line ends in the whitespace run being read (2 = blank line)
 
     # -- content buffer (words) and printed stream
     def add(self, text: str, off: int, kind: str | None = None, end: int | None = None) -> None:
@@ -371,6 +430,10 @@ class _Analyzer:
             if ch in " \t\r\n":
                 if kind == "text":
                     self.pending_ws = self.pending_brk = True
+                    if ch == "\n":
+                        self.nl += 1
+                        if self.nl >= 2:
+                            self.pending_hb |= HB_PAR
                 continue
             if end is not None:
                 self.emit(ch, off, end, kind)
@@ -378,14 +441,20 @@ class _Analyzer:
                 a = off + k if len(text) > 1 else off
                 self.emit(ch, a, a + 1, kind)
 
-    def emit(self, ch: str, a: int, b: int, kind: str) -> None:
-        self.info.stream.append(PChar(ch, a, b, kind, self.pending_ws, self.pending_brk))
+    def emit(self, ch: str, a: int, b: int, kind: str, mode: str = "") -> None:
+        self.info.stream.append(PChar(ch, a, b, kind, self.pending_ws, self.pending_brk, self.pending_hb, mode))
         self.pending_ws = self.pending_brk = False
+        self.pending_hb = 0
+        self.nl = 0
+
+    def mark(self, off: int, kind: str, payload: str = "") -> None:
+        self.info.marks.append((off, kind, payload))
 
     def sep(self) -> None:
         self.buf.append(" ")
         self.buf_off.append(-1)
         self.pending_brk = True
+        self.nl = 0
 
     def space(self) -> None:
         """Printed whitespace that is not a source space (``\\ ``, ``\\\\``, ``\\quad``)."""
@@ -400,6 +469,7 @@ class _Analyzer:
             i += 1
         if i < n and s[i] == "\n":
             i += 1
+            self.nl = 1                     # the line end counts: an empty line after it is a paragraph break
             while i < n and s[i] in " \t\r":
                 i += 1
         return i
@@ -414,6 +484,9 @@ class _Analyzer:
     def run(self) -> SourceInfo:
         self.scan(0, len(self.s))
         self.info.stream = apply_ligatures(self.info.stream, self.info.ligatures)
+        push = 1 if any(k == "@heading" and p == "chapter" for _, k, p in self.info.marks) else 0
+        self.info.marks = [(o, k, str(HEADING_LEVEL[p] + (push if p != "chapter" else 0)) if k == "@heading" else p)
+                           for o, k, p in self.info.marks]
         joined = "".join(self.buf)
         for m in WORD_RE.finditer(joined):
             off = self.buf_off[m.start()]
@@ -447,7 +520,7 @@ class _Analyzer:
                 continue
             if c == "$":
                 if s.startswith("$$", i):
-                    i = self.math(i + 2, s.find("$$", i + 2), 2, i)
+                    i = self.math(i + 2, s.find("$$", i + 2), 2, i, mode="display")
                 else:
                     i = self.math(i + 1, find_unescaped(s, "$", i + 1), 1, i)
                 continue
@@ -461,6 +534,7 @@ class _Analyzer:
                 continue
             if c == "&" and self.open_tabular:
                 self.space()                # cell separator, not text
+                self.pending_hb |= HB_CELL
                 i += 1
                 continue
             if index_mode and c == "|":
@@ -489,6 +563,7 @@ class _Analyzer:
         joined = s[self.lm.start(self.line(i)):i].strip() != "" or (bool(joins) and joins[-1].end == i)
         if joined and e < len(s):
             joins.append(CommentJoin(i, e if keep else k, self.line(i), keep))
+        self.nl = 1                         # the comment ate the line end, which still ends the line
         return k
 
     def control(self, m: re.Match, i: int, index_mode: bool) -> int:
@@ -503,13 +578,17 @@ class _Analyzer:
             return self.command(name, i, j, index_mode)
         ch, j = m.group(3), m.end()
         if ch == "[":
-            return self.math(j, s.find("\\]", j), 2, i)
+            return self.math(j, s.find("\\]", j), 2, i, mode="display")
         if ch == "(":
             return self.math(j, s.find("\\)", j), 2, i)
         if ch in ACCENTS:
             return self.accent(ch, j, i)
         if ch == "\\":
             self.space()
+            if self.open_tabular:
+                self.pending_hb = (self.pending_hb & ~HB_CELL) | HB_ROW     # cells left empty at the row end start nothing
+            else:
+                self.pending_hb |= HB_BRK
             # like LaTeX's \@ifnextchar, look past spaces for * and [..]
             k = skip_ws(s, j)
             if s[k:k + 1] == "*":
@@ -523,13 +602,19 @@ class _Analyzer:
         if ch in " \t\n" and self.kind == "text":
             self.info.control_spaces.append(i)
         t = SINGLE_TEXT.get(ch, " ")
-        if t == " ":
+        if ch == ",":
+            self.sep()
+            self.add(" ", i, end=j)        # thin space: Pandoc keeps U+2006
+        elif ch == "-":
+            self.sep()
+            self.add("­", i, end=j)        # discretionary hyphen: Pandoc keeps U+00AD
+        elif t == " ":
             self.space()
         elif t:
             self.add(t, i, end=j)
         return j
 
-    def math(self, a: int, k: int, dlen: int, start: int, whole: bool = False) -> int:
+    def math(self, a: int, k: int, dlen: int, start: int, whole: bool = False, mode: str = "inline") -> int:
         """Math from ``a`` to ``k``; ``whole``: the formula includes its delimiters
         (environments: ``\\begin{align}`` decides the layout of the formula)."""
         if k < 0:
@@ -542,9 +627,21 @@ class _Analyzer:
             self.buf.append(ch)
             self.buf_off.append(a + off if ch != " " else -1)
         if self.kind != "index":
+            # whitespace between two characters of the formula is kept (it is printed inside
+            # \text{..} and separates a control word from a letter); the text-level whitespace
+            # before the formula belongs to its first character
+            first, w = True, False
             for off in (range(start, k + dlen) if whole else range(a, k)):
-                if not self.s[off].isspace():
-                    self.emit(self.s[off], off, off + 1, "math")
+                ch = self.s[off]
+                if ch.isspace():
+                    w = w or not first
+                    continue
+                if not first:
+                    self.pending_ws = self.pending_brk = w
+                self.emit(ch, off, off + 1, "math", mode)
+                first, w = False, False
+            if not first:
+                self.pending_ws = self.pending_brk = False
         self.sep()
         return k + dlen
 
@@ -566,11 +663,22 @@ class _Analyzer:
         cls, spec = self.p.command(name)
         line = self.line(i)
         self.info.commands.append((cls or "unknown", name, line))
+        if name == "@":
+            return j                    # a control symbol, not a control word: the space after it is kept
         self.sep()
         if name == "verb":
             return self.verb(i, j, line)
-        if cls == "space":
+        if cls == "space" or (cls == "layout" and name in SPACING_LAYOUT):
             self.space()
+        if name == "item":
+            self.pending_hb |= HB_ITEM
+        elif name == "par":
+            self.pending_hb |= HB_PAR
+        elif name in ("newline", "linebreak"):
+            self.pending_hb |= HB_BRK
+        elif name in HEADING_LEVEL:
+            self.pending_hb |= HB_ENV
+            self.mark(i, "@heading", name)
         if cls == "definition":
             k = skip_ws(s, j)
             if s.startswith("\\", k):
@@ -604,22 +712,42 @@ class _Analyzer:
                 if cls == "custom":
                     self.info.raw_spans.append((arg.start, arg.end))
                 if name == "url":
-                    # \url prints its argument verbatim (no ligatures, ~ is a tilde)
-                    self.add(s[arg.start:arg.end], arg.start, kind="url" if self.kind == "text" else None)
+                    # \url prints its argument verbatim (no ligatures, ~ is a tilde; \% prints %)
+                    self.url_text(arg)
                     self.sep()
                     continue
+                if name == "caption":
+                    self.pending_hb |= HB_ENV
+                note = name == "footnote" and arg.kind == "M"
+                if note:
+                    self.pending_hb |= HB_NOTE
+                    self.mark(arg.start, "@note[")
                 saved = self.kind
                 if name == "index":
                     self.kind = "index"
                 self.scan(arg.start, arg.end, index_mode or name == "index")
                 self.kind = saved
                 self.sep()
+                if note:
+                    # TeX prints the note apart from the text: a space before the closing brace
+                    # does not separate the text that follows
+                    self.mark(arg.end, "@note]")
+                    self.pending_hb &= ~HB_NOTE
+                    self.pending_ws = False
+        if name in HEADING_LEVEL or name == "caption":
+            self.pending_hb |= HB_ENV
+        if name == "href" and args and args[0].kind == "m":
+            self.mark(i, "@link", unescape_url(s[args[0].start:args[0].end].strip()))
         if name == "index" and len(args) == 2:
             self.info.indexes.append(IndexEntry(s[args[0].start:args[0].end].strip(),
                                                 s[args[1].start:args[1].end], line,
                                                 args[1].start, args[1].end))
         elif name in REF_COMMANDS and args:
-            self.info.refs.append(RefEntry(name, s[args[0].start:args[0].end].strip(), line))
+            top = self.env_stack[-1] if self.env_stack else None
+            # Pandoc makes a \label that follows its \caption directly the id of the figure
+            after_caption = self.caption_end >= 0 and skip_ws(s, self.caption_end) == i
+            fb = top[1] if name == "label" and top and top[0].rstrip("*") == "figure" and after_caption else -1
+            self.info.refs.append(RefEntry(name, s[args[0].start:args[0].end].strip(), line, i, fb))
         if name in TEXT_COMMANDS:
             self.add(TEXT_COMMANDS[name], i, end=k)
         if k == j:
@@ -627,10 +755,30 @@ class _Analyzer:
         if name == "includegraphics":
             opts = next((s[a.start:a.end] for a in args if a.kind == "o"), None)
             path = next((s[a.start:a.end] for a in args if a.kind == "m"), "")
-            self.info.graphics.append(Graphic(path.strip(), opts, line))
+            self.info.graphics.append(Graphic(path.strip(), opts, line, i))
         elif name == "caption":
+            self.caption_end = k
             self.info.captions.append(line)
+            self.info.caption_args.append([(a.start, a.end) for a in args if a.kind in "OM"])
+            fl = next((off for n, off in reversed(self.env_stack) if FLOAT_ENV_RE.search(n.rstrip("*"))), None)
+            if fl is None:
+                self.info.caption_floats.append((-1, -1))
+            else:
+                self.info.caption_floats.append((fl, -1))
+                self.float_captions.setdefault(fl, []).append(len(self.info.caption_floats) - 1)
         return k
+
+    def url_text(self, arg: Arg) -> None:
+        text, kind = self.s[arg.start:arg.end], "url" if self.kind == "text" else self.kind
+        k = 0
+        while k < len(text):
+            off = arg.start + k
+            if text[k] == "\\" and k + 1 < len(text) and text[k + 1] in URL_ESCAPABLE:
+                self.add(text[k + 1], off, kind, end=off + 2)
+                k += 2
+            else:
+                self.add(text[k], off, kind)
+                k += 1
 
     def verb(self, i: int, j: int, line: int) -> int:
         r"""``\verb<d>text<d>`` / ``\verb*<d>text<d>``: no TeX interpretation inside."""
@@ -662,6 +810,11 @@ class _Analyzer:
         cls = env["class"] if env else None
         self.info.commands.append(("env:" + (cls or "unknown"), name, line))
         self.sep()
+        self.pending_hb |= HB_ENV
+        if name in LIST_ENVS:
+            self.mark(i, "@list", LIST_ENVS[name])
+        elif cls == "tabular":
+            self.mark(i, "@table")
         if cls == "verbatim":
             endtok = "\\end{" + name + "}"
             e = s.find(endtok, k)
@@ -688,12 +841,13 @@ class _Analyzer:
             self.sep()
             self.info.verbatims.append(Verbatim(
                 name, i, line, opts, cstart, self.line(cstart), e, e + len(endtok), self.line(e)))
+            self.pending_hb |= HB_ENV
             return e + len(endtok)
         if cls == "math":
             endtok = "\\end{" + name + "}"
             e = s.find(endtok, k)
             # the span must include \end{...}, or a line marker lands inside the math
-            return self.math(k, e, len(endtok), i, whole=True)
+            return self.math(k, e, len(endtok), i, whole=True, mode="display")
         self.env_stack.append((name, i))
         try:
             args, k = read_args(s, k, env.get("args", "") if env else "")
@@ -713,6 +867,7 @@ class _Analyzer:
             self.open_tabular.append((line, k))
         elif cls == "container":
             self.open_containers.append(Container(name, env.get("element", name), i, k, line, title))
+        self.pending_hb |= HB_ENV
         return k
 
     def end(self, i: int, j: int) -> int:
@@ -723,9 +878,17 @@ class _Analyzer:
         a, b, k = read_group(s, k)
         name = s[a:b].strip()
         self.sep()
+        was_open = any(n == name for n, _ in self.env_stack)
         self.close_env(name, i)
         env = self.p.env(name)
         cls = env["class"] if env else None
+        self.pending_hb |= HB_ENV
+        if was_open:
+            if name in LIST_ENVS:
+                self.mark(i, "@list/", LIST_ENVS[name])
+            elif cls == "tabular":
+                self.mark(i, "@table/")
+                self.pending_hb &= ~(HB_ROW | HB_CELL)     # the last \\ ends the table, not a row
         if cls == "tabular" and self.open_tabular:
             bline, body = self.open_tabular.pop()
             self.info.tabulars.append(Tabular(bline, self.line(i), tabular_rows(s, body, i, self.lm)))
@@ -743,6 +906,10 @@ class _Analyzer:
             return
         while self.env_stack:
             open_name, off = self.env_stack.pop()
+            if open_name.rstrip("*") == "figure":
+                self.info.float_ends[off] = i
+            for k in self.float_captions.pop(off, ()):
+                self.info.caption_floats[k] = (off, i)
             if open_name == name:
                 return
             self.error(f"Το περιβάλλον {open_name} δεν κλείνει (κλείνει πρώτα το {name})", off)

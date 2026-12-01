@@ -13,11 +13,12 @@ switches = { en = "en", gr = "el" }       # declarations: \en ... \gr
 wrappers = { textgreek = "el", textlatin = "en" }   # \textgreek{...}
 
 [commands.content]          # handled natively by Pandoc
-chapter = "sOM"
-section = "sOM"
-subsection = "sOM"
-subsubsection = "sOM"
-paragraph = "sOM"
+# the optional [short title] goes to the table of contents and running heads, never into the body: not printed here
+chapter = "soM"
+section = "soM"
+subsection = "soM"
+subsubsection = "soM"
+paragraph = "soM"
 textit = "M"
 textbf = "M"
 emph = "M"

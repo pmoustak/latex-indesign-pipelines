@@ -14,7 +14,7 @@ import re
 from collections import Counter
 
 from .indexterm import parse_index
-from .latex import TOKEN_RE, SourceInfo, convert_snippet
+from .latex import TOKEN_RE, SourceInfo, convert_snippet, verbatim_text
 from .policy import Policy
 from .preprocess import Prepared
 
@@ -289,7 +289,7 @@ class Builder:
                     "text": pandoc_text}
         v = self.info.verbatims[self.verb_i]
         self.verb_i += 1
-        text = re.sub(r"\n[ \t]*\Z", "", self.src[v.content_start:v.end])
+        text = verbatim_text(self.info, v)
         if text.rstrip("\n") != pandoc_text.rstrip("\n"):
             self.issue("info", "CODE_FROM_SOURCE",
                        "Ο κώδικας διαφέρει από του Pandoc· κρατήθηκε της πηγής", v.content_line)
@@ -320,6 +320,8 @@ class Builder:
             return
         self.pending = False
         tgt = self.targets[-1]
+        if not tgt or tgt[-1].get("t") == "break":
+            return                          # whitespace at the start of a block or line is not text
         last = tgt[-1] if tgt else None
         if (last is not None and last.get("t") == "text" and last["lang"] == self.lang
                 and last["src"]["line"] == self.line):
@@ -346,10 +348,11 @@ class Builder:
             if piece[0] in " \t\r\n":
                 self.pending = True
                 continue
-            if self.pending:
-                piece = " " + piece
-                self.pending = False
             tgt = self.targets[-1]
+            if self.pending:
+                if tgt and tgt[-1].get("t") != "break":     # whitespace at the start of a block or line is not text
+                    piece = " " + piece
+                self.pending = False
             last = tgt[-1] if tgt else None
             if (last is not None and last.get("t") == "text" and last["lang"] == self.lang
                     and last["src"]["line"] == self.line):
@@ -433,7 +436,11 @@ class Builder:
     def link(self, c) -> None:
         (_, classes, _), inner, (url, _) = c
         if "uri" in classes:
-            self.put({"t": "url", "v": url, "src": {"line": self.line}})
+            clean = re.sub(r"\s+", "", url)
+            if clean != url:
+                # url.sty ignores blanks in the argument: the engine prints (and links) the address without them
+                self.issue("info", "URL_SPACE_DROPPED", f"Κενό μέσα σε \\url, που η μηχανή αγνοεί: {url!r}")
+            self.put({"t": "url", "v": clean, "src": {"line": self.line}})
         else:
             node = {"t": "link", "url": url, "c": []}
             self.put(node)

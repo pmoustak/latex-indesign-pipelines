@@ -11,6 +11,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=9.2,<10",
+    "hypothesis>=6.100,<7",   # property tests of the fidelity check
     "pypdf>=7.1,<8",          # reading the reference PDF (refbuild, QA verification)
 ]
 
