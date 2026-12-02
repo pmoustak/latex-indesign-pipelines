@@ -468,10 +468,26 @@ def test_crlf_verbatim_has_no_cr():
 
 # --------------------------------------------------------------------------- spacing commands
 
-def test_hfill_between_words_is_not_silently_fused():
-    r = run("Αλφα\\hfill βήτα\n")
-    f = fid(r)
-    assert not f["ok"] and "WHITESPACE_LOST" in codes(f), f
+def texts(doc):
+    return "".join(n["v"] for n in walk(doc["blocks"]) if n.get("t") == "text")
+
+
+# decision Δ3 (2/12/2026): the builder writes a space where \hspace / \hfill (and \phantom,
+# \hphantom: the analyzer's same set) print a gap in text, so the words do not fuse
+@pytest.mark.parametrize("src", ["Αλφα\\hfill βήτα\n", "Αλφα\\hspace{1cm}βήτα\n", "Αλφα\\hspace*{1cm}βήτα\n",
+                                 "Αλφα\\phantom{xy}βήτα\n", "Αλφα\\hphantom{xy}βήτα\n",
+                                 "\\textit{Αλφα\\hfill βήτα}\n", "Αλφα \\hspace{1cm} βήτα\n"])
+def test_spacing_command_between_words_prints_a_space(src):
+    r = accepts(src)
+    assert texts(r.doc) == "Αλφα βήτα", texts(r.doc)
+
+
+def test_spacing_command_keeps_paragraph_break_and_math():
+    r = accepts("Αλφα\\hfill\n\nΒήτα.\n")
+    assert [b["type"] for b in r.doc["blocks"]] == ["para", "para"]
+    r = accepts("Πριν $a \\hspace{1pt} b$ μετά.\n")
+    assert nodes(r.doc, "math")[0]["tex"] == "a \\hspace{1pt} b"
+    accepts("\\begin{tabular}{ll}\n\\hspace{3ex} Α & \\hspace{-2ex} Β \\\\\n\\end{tabular}\n\nΜετά.\n")
 
 
 def test_hfill_at_line_edges_passes():

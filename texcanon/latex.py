@@ -398,6 +398,9 @@ class SourceInfo:
     ligatures: Counter = field(default_factory=Counter)
     # offsets of "\ " in text: Pandoc would make them no-break spaces
     control_spaces: list[int] = field(default_factory=list)
+    # (start, end) of \hspace / \hfill / \phantom / \hphantom in text (arguments included, the
+    # spaces a bare control word swallows not): Pandoc drops them, the words would fuse (Δ3)
+    spacing_spans: list[tuple[int, int]] = field(default_factory=list)
 
 
 class _Analyzer:
@@ -750,6 +753,8 @@ class _Analyzer:
             self.info.refs.append(RefEntry(name, s[args[0].start:args[0].end].strip(), line, i, fb))
         if name in TEXT_COMMANDS:
             self.add(TEXT_COMMANDS[name], i, end=k)
+        if cls == "layout" and name in SPACING_LAYOUT and self.kind == "text":
+            self.info.spacing_spans.append((i, k))
         if k == j:
             k = self.swallow(k)
         if name == "includegraphics":

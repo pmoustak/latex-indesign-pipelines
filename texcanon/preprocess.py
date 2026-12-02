@@ -19,7 +19,9 @@ Other rewrites (all recorded, none of them touches content):
   as TeX does; Pandoc would put a space there (recorded in ``Prepared.comment_joins``);
 * ``\verb`` is rewritten to ``\verb|⟦V3⟧|``: the builder takes the exact text from the source;
 * the control space ``\ `` becomes ``{} ``: Pandoc reads ``\ `` as a no-break
-  space, LaTeX prints an ordinary (breakable) one.
+  space, LaTeX prints an ordinary (breakable) one;
+* ``\hspace``, ``\hfill``, ``\phantom``, ``\hphantom`` in text become ``{} `` (decision Δ3):
+  Pandoc drops them and the words on either side would fuse.
 """
 from __future__ import annotations
 
@@ -88,6 +90,10 @@ def preprocess(info: SourceInfo) -> Prepared:
         # "{}" keeps the space after a control word without changing what prints.
         if not _inside(info.raw_spans, off, inclusive_start=True):
             edits.append((off, off + 1, "{}"))
+    for a, b in info.spacing_spans:
+        # decision Δ3: \hspace / \hfill / \phantom / \hphantom print a gap between the words;
+        # Pandoc drops them, so they become one space ("{}" ends a control word before them)
+        edits.append((a, b, " " if _inside(info.raw_spans, a, inclusive_start=True) else "{} "))
     for v in info.verbatims:
         edits.append((v.begin, v.content_start, "\\begin{verbatim}\n"))
         edits.append((v.end, v.end_after, "\\end{verbatim}"))
