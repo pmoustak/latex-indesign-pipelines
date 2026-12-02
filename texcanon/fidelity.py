@@ -61,6 +61,7 @@ import bisect
 import difflib
 import hashlib
 import json
+import unicodedata
 from collections import Counter
 
 from .indexterm import parse_index
@@ -192,6 +193,9 @@ class _Reader:
             self.problem("WHITESPACE_FORM", line, "κενό στην άκρη τύπου")
         first, w = True, False
         for ch in s:
+            if ch not in " \t\r\n" and unicodedata.category(ch) == "Cc":
+                # Α8: no control character is printed text (pdfLaTeX reads ^^L as \par)
+                self.problem("CONTROL_CHAR", line, f"χαρακτήρας ελέγχου U+{ord(ch):04X}")
             if ch in " \t\r\n":
                 if kind == "text":
                     if ch != " ":
@@ -296,6 +300,7 @@ class _Reader:
         elif t == "code":
             text = b["text"]
             self.block_codes.append(text)
+            self.marker("@code", "", line, b)       # Α6: its place, even when it holds only blanks
             self.chars(text, line, "code", b)
         elif t == "rule":
             self.problem("RAW_NODE", line, "οριζόντια γραμμή που δεν υπάρχει στην πηγή")
@@ -346,7 +351,10 @@ class _Reader:
             elif t == "code" and "v" in n:          # \verb: literal text
                 _only(n, INLINE_KEYS["verb"], "verb")
                 self.verbs.append((n["v"], n.get("visible_space") is True))
+                self.marker("@verb", "", line, n)   # Α6: its place, even when it holds only blanks
                 self.chars(n["v"], line, "code", n)
+                if n["v"]:
+                    self.wsn = 0                    # Β2: it prints between two spaces (an empty one does not)
             elif t == "url":
                 _only(n, INLINE_KEYS["url"], "url")
                 self.chars(n["v"], line, "url", n)
@@ -379,6 +387,7 @@ class _Reader:
                 _only(n, INLINE_KEYS["link"], "link")
                 self.marker("@link", n["url"], line, n)
                 self.inlines(n["c"])
+                self.marker("@link/", "", line, n)         # Α5: where the link text ends
             elif t in TAGS:
                 _only(n, INLINE_KEYS["tag"], t)
                 self.inlines(n["c"])
@@ -904,6 +913,14 @@ def check(info: SourceInfo, prep: Prepared, doc: dict) -> dict:
     for pr in reader.problems:
         sequences.append(pr)
     node_ok = not reader.problems
+
+    # ---- Α4: a command or environment the analyzer does not know may print anything (\S, \oe,
+    # \today ...): the source sequence is not known there, so nothing is proven (fail closed)
+    unknown = [(cls, name, line) for cls, name, line in info.commands if cls in ("unknown", "env:unknown")]
+    for cls, name, line in unknown:
+        sequences.append({"code": "UNKNOWN_COMMAND", "line": line,
+                          "msg": f"\\begin{{{name}}}" if cls == "env:unknown" else f"\\{name}"})
+    node_ok = node_ok and not unknown
 
     # ---- O4 code
     code_ok = True

@@ -488,3 +488,101 @@ def test_table_label_is_checked(src):
 def test_book_exercise_lists_keep_their_numbering():
     r = accepts("\\section*{Ασκήσεις}\n\\begin{enumerate}[label=1.\\arabic*]\n\\item Α.\n\\item Β.\n\\end{enumerate}\n")
     assert lists(r.doc)[0]["options"] == r"label=1.\arabic*"
+
+
+# =========================================================================== Α4: commands the analyzer does not know
+# \S, \copyright, \pounds, \oe, \today ... print a glyph the analyzer has no entry for: the check
+# cannot prove anything about them, so it fails (fail closed), as the pipeline already does.
+
+@pytest.mark.parametrize("cmd,glyph", [("\\S", "§"), ("\\copyright", "©"), ("\\pounds", "£"), ("\\oe", "œ")])
+def test_unknown_glyph_command_fails_the_check(cmd, glyph):
+    r = run(f"AA {cmd} BB\n")
+    f = fid(r)
+    assert not f["ok"] and "UNKNOWN_COMMAND" in codes(f), f
+
+    def drop(d):                                    # the dropping direction: used to pass
+        for n in walk(d["blocks"]):
+            if n.get("t") == "text":
+                n["v"] = n["v"].replace(glyph, "").replace("  ", " ")
+    rejects(r, drop)
+
+
+# =========================================================================== Α5: the end of a link
+HREF = "Πρώτη \\href{http://x.org}{σύνδεσμος εδώ} και μετά.\n"
+
+
+def test_link_extent_is_checked():
+    r = accepts(HREF)
+
+    def shorten(d):
+        lst = content_lists(d)[0]
+        k = find(lst, "link")
+        inner = lst[k]["c"]
+        assert inner[0]["v"] == "σύνδεσμος εδώ"
+        inner[0]["v"] = "σύνδεσμος"
+        lst.insert(k + 1, dict(inner[0], v=" εδώ"))
+        lst[k + 2]["v"] = lst[k + 2]["v"]
+
+    def widen(d):
+        lst = content_lists(d)[0]
+        k = find(lst, "link")
+        nxt = lst.pop(k + 1)
+        lst[k]["c"].append(nxt)
+    rejects(r, shorten)
+    rejects(r, widen)
+
+
+# =========================================================================== Α6: whitespace-only code has a position
+def test_whitespace_only_code_cannot_move():
+    r = accepts("Ena \\verb*| |dyo.\n\nTrito keimeno.\n")
+
+    def move_verb(d):
+        p1, p2 = d["blocks"][0]["content"], d["blocks"][1]["content"]
+        p2.append(p1.pop(find(p1, "code")))
+    rejects(r, move_verb)
+    r = accepts("Proto.\n\n\\begin{verbatim}\n   \n\\end{verbatim}\n\nDeutero.\n")
+
+    def move_block(d):
+        b = d["blocks"]
+        k = next(i for i, x in enumerate(b) if x["type"] == "code")
+        b.append(b.pop(k))
+    rejects(r, move_block)
+
+
+# =========================================================================== Α8: control characters
+@pytest.mark.parametrize("ch", ["\x0c", "\x0b", "\x85", "\x07"])
+def test_control_character_in_text_fails(ch):
+    """pdfLaTeX reads ^^L as \\par; no control character is printed text."""
+    r = run(f"Ena{ch}dyo.\n")
+    f = fid(r)
+    assert not f["ok"] and "CONTROL_CHAR" in codes(f), f
+
+
+# =========================================================================== Β2: a \verb that prints between two spaces
+@pytest.mark.parametrize("src", ["a \\verb*| | b.\n", "a \\verb|  | b.\n", "a \\verb|x| b.\n"])
+def test_verb_between_spaces_passes(src):
+    accepts(src)
+
+
+@pytest.mark.parametrize("src", ["Το \\verb|| και.\n", "a \\emph{} b.\n"])
+def test_empty_group_between_spaces_is_a_real_double_space(src):
+    """TeX keeps both spaces around an empty group: the engine prints a double space, so the
+    canonical text cannot carry one space per run: a failure that points at the source."""
+    r = run(src)
+    assert "WHITESPACE_FORM" in codes(fid(r))
+
+
+# =========================================================================== Β3: a formula inside \text inside a formula
+@pytest.mark.parametrize("src", ["Είναι $\\text{ένα $x$ δύο}$ τέλος.\n",
+                                 "Είναι $a + \\text{αν $b>0$}$ και $c$.\n",
+                                 "Τιμή \\$5 και $x$ και \\$3.\n", "Τύπος $\\{a\\}$ εδώ.\n"])
+def test_formula_inside_text_inside_formula_passes(src):
+    accepts(src)
+
+
+# =========================================================================== Β4: longtable, tabularx
+@pytest.mark.parametrize("src", ["\\begin{longtable}{ll}\nα & β\\\\\nγ & δ\\\\\n\\end{longtable}\n\nΜετά.\n",
+                                 "\\begin{tabularx}{\\textwidth}{lX}\nα & β\\\\\nγ & δ\\\\\n\\end{tabularx}\n\nΜετά.\n"])
+def test_longtable_and_tabularx_pass(src):
+    r = accepts(src)
+    assert len(nodes(r.doc, "table")) == 1

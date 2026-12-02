@@ -172,6 +172,32 @@ def read_args(s: str, i: int, spec: str, verbatim: bool = False) -> tuple[list[A
     return args, i
 
 
+def find_math_end(s: str, i: int) -> int:
+    r"""The ``$`` that closes an inline formula opened before ``i``.  Inside braces (``\text{..}``,
+    ``\mbox{..}``) a ``$`` opens a formula of its own and does not close this one (round 2, Β3).
+    A formula cannot hold a blank line: if no ``$`` at brace depth 0 comes before one (unbalanced
+    braces), the first unescaped ``$`` is taken, as before."""
+    n, depth, j = len(s), 0, i
+    while j < n:
+        c = s[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth = max(0, depth - 1)
+        elif c == "$" and depth == 0:
+            return j
+        elif c == "\n" and BLANK_LINE_RE.match(s, j):
+            break
+        j += 1
+    return find_unescaped(s, "$", i)
+
+
+BLANK_LINE_RE = re.compile(r"\n[ \t\r]*\n")
+
+
 def find_unescaped(s: str, ch: str, i: int) -> int:
     while True:
         j = s.find(ch, i)
@@ -559,7 +585,7 @@ class _Analyzer:
                 if s.startswith("$$", i):
                     i = self.math(i + 2, s.find("$$", i + 2), 2, i, mode="display")
                 else:
-                    i = self.math(i + 1, find_unescaped(s, "$", i + 1), 1, i)
+                    i = self.math(i + 1, find_math_end(s, i + 1), 1, i)
                 continue
             if c in "{}":
                 self.sep()
@@ -703,9 +729,9 @@ class _Analyzer:
         s = self.s
         cls, spec = self.p.command(name)
         line = self.line(i)
-        self.info.commands.append((cls or "unknown", name, line))
         if name == "@":
             return j                    # a control symbol, not a control word: the space after it is kept
+        self.info.commands.append((cls or "unknown", name, line))
         self.sep()
         if name == "verb":
             return self.verb(i, j, line)
@@ -785,6 +811,9 @@ class _Analyzer:
         if name == "href" and args and args[0].kind == "m":
             self.mark(i, "@link", unescape_url(s[args[0].start:args[0].end].strip()))
             self.info.mark_state[(i, "@link")] = at
+            text = next((a for a in args if a.kind == "M"), None)
+            if text is not None:
+                self.mark(text.end, "@link/")          # Α5: where the link text ends
         if name == "index" and len(args) == 2:
             self.info.indexes.append(IndexEntry(s[args[0].start:args[0].end].strip(),
                                                 s[args[1].start:args[1].end], line,
@@ -861,6 +890,8 @@ class _Analyzer:
         if e < 0 or 0 <= nl < e:
             raise LatexError("δεν κλείνει στην ίδια γραμμή", i)
         text = s[k + 1:e]
+        if self.kind != "index":
+            self.mark(i, "@verb")                   # Α6: its place, even when it holds only blanks
         self.add(text, k + 1, kind="code")
         self.info.verbs.append(Verb(i, e + 1, k + 1, line, star, text))
         self.sep()
@@ -904,6 +935,7 @@ class _Analyzer:
             else:
                 cstart = min(line_end + 1, e)
             self.sep()
+            self.mark(i, "@code")                   # Α6: its place, even when it holds only blanks
             self.add(s[cstart:e], cstart, kind="code")
             self.sep()
             self.info.verbatims.append(Verbatim(
@@ -1118,7 +1150,7 @@ def convert_snippet(s: str, policy: Policy, lang: str) -> list[tuple] | None:
                     events.append(("math", "display", s[i + 2:k]))
                     i = k + 2
                 else:
-                    k = find_unescaped(s, "$", i + 1)
+                    k = find_math_end(s, i + 1)
                     if k < 0:
                         return None
                     events.append(("math", "inline", s[i + 1:k]))

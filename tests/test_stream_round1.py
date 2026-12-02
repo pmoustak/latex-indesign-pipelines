@@ -71,7 +71,7 @@ def test_list_table_link_markers():
                    "\\begin{tabular}{l}c\\end{tabular}\\href{http://x.org/a\\%}{t}\n", P)
     assert [(k, p) for _, k, p in info.marks] == [
         ("@list", "bullet"), ("@list/", "bullet"), ("@list", "ordered"), ("@list/", "ordered"),
-        ("@table", ""), ("@table/", ""), ("@link", "http://x.org/a%")]
+        ("@table", ""), ("@table/", ""), ("@link", "http://x.org/a%"), ("@link/", "")]   # round 2, Α5: the link's end
 
 
 def test_math_keeps_inner_whitespace_and_mode():

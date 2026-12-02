@@ -143,6 +143,8 @@ small = { class = "content", args = "" }
 footnotesize = { class = "content", args = "" }
 tabular = { class = "tabular", args = "om" }
 "tabular*" = { class = "tabular", args = "mom" }
+tabularx = { class = "tabular", args = "mm" }            # {width}{columns}: round 2, Β4
+longtable = { class = "tabular", args = "om" }           # [align]{columns}: round 2, Β4
 code = { class = "verbatim", args = "o" }
 verbatim = { class = "verbatim", args = "" }
 Verbatim = { class = "verbatim", args = "o" }
