@@ -61,6 +61,7 @@ class Builder:
         self.pending = False                    # a space is due before the next text
         self.targets: list[list] = []
         self.block_lists: set[int] = set()      # ids of the inline lists that are a block's content
+        self.trailing: list[dict] = []          # blocks to write right after the current one
         self.issues: list[dict] = []
         self.layout: Counter = Counter()
         self.empty_formats = 0
@@ -126,6 +127,9 @@ class Builder:
                 node = self.block(b)
                 if node is not None:
                     stack[-1][1].append(node)
+                if self.trailing:               # blocks a node leaves right after itself (a table's id)
+                    stack[-1][1].extend(self.trailing)
+                    self.trailing = []
                 continue
             kind, k, rest = tok
             if kind == "BEGIN":
@@ -273,8 +277,6 @@ class Builder:
     def table(self, c) -> dict:
         (ident, _, _), cap, colspecs, head, bodies, foot = c
         line = self.line
-        if ident:
-            self.issue("warning", "TABLE_ID", f"Ο πίνακας πήρε id από το Pandoc: {ident}", line)
         short, long_ = self.caption(cap)
         rows_ast = list(head[1])
         for body in bodies:
@@ -301,6 +303,10 @@ class Builder:
         if tab:
             self.line = tab.end_line
         aligns = [cs[0]["t"] if isinstance(cs[0], dict) else cs[0] for cs in colspecs]
+        if ident:
+            # Β1: Pandoc makes a \label on the caption's line the table's id; the table node has no
+            # place for it, so it is written right after the table (the analyzer reads it there, E1b)
+            self.trailing += self.with_id(ident, line, [])
         return {"type": "table", "src": {"line": line}, "short_caption": short, "caption": long_,
                 "columns": aligns, "rows": rows}
 

@@ -422,6 +422,9 @@ class SourceInfo:
     # headings, lists, tables, links and the two ends of every footnote text
     marks: list[tuple[int, str, str]] = field(default_factory=list)
     float_ends: dict[int, int] = field(default_factory=dict)    # begin{figure} offset -> its \end offset
+    # begin{table} offset -> offset just after the last \end{tabular} inside it: where the builder
+    # writes the table's id (Β1); text after the tabular is lifted out of the table, after it
+    table_tab_ends: dict[int, int] = field(default_factory=dict)
     ligatures: Counter = field(default_factory=Counter)
     # offsets of "\ " in text: Pandoc would make them no-break spaces
     control_spaces: list[int] = field(default_factory=list)
@@ -791,6 +794,10 @@ class _Analyzer:
             # Pandoc makes a \label that follows its \caption directly the id of the figure
             after_caption = self.caption_end >= 0 and skip_ws(s, self.caption_end) == i
             fb = top[1] if name == "label" and top and top[0].rstrip("*") == "figure" and after_caption else -1
+            if name == "label" and after_caption and fb < 0 and "\n" not in s[self.caption_end:i]:
+                # Β1: on the caption's own line (no line marker between) Pandoc makes the label the
+                # id of the table around it, and the builder writes it right after the table
+                fb = next((off for n, off in reversed(self.env_stack) if n.rstrip("*") == "table"), -1)
             if (name == "label" and self.heading_end >= 0 and skip_ws(s, self.heading_end) == i
                     and "\n" not in s[self.heading_end:i]):
                 # Pandoc makes a \label that directly follows a heading the heading's id, and the
@@ -961,6 +968,9 @@ class _Analyzer:
         if cls == "tabular" and self.open_tabular:
             bline, body = self.open_tabular.pop()
             self.info.tabulars.append(Tabular(bline, self.line(i), tabular_rows(s, body, i, self.lm)))
+            tb = next((off for n, off in reversed(self.env_stack) if n.rstrip("*") == "table"), None)
+            if tb is not None:
+                self.info.table_tab_ends[tb] = k
         elif cls == "container" and self.open_containers:
             c = self.open_containers.pop()
             c.end, c.end_after, c.end_line = i, k, self.line(i)
@@ -975,7 +985,7 @@ class _Analyzer:
             return
         while self.env_stack:
             open_name, off = self.env_stack.pop()
-            if open_name.rstrip("*") == "figure":
+            if open_name.rstrip("*") in ("figure", "table"):
                 self.info.float_ends[off] = i
             for k in self.float_captions.pop(off, ()):
                 self.info.caption_floats[k] = (off, i)

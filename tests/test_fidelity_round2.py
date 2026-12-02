@@ -431,6 +431,60 @@ def test_formulas_pass(src):
     accepts(src)
 
 
+# =========================================================================== Β1: \caption{..}\label{..} in a table
+# On the caption's own line Pandoc makes the label the table's id; the builder dropped it (a
+# warning TABLE_ID) and the check rightly said "delete ⟦label⟧".  Now the builder writes it right
+# after the table, and the analyzer reads it at the end of the table (E1b, as for figures).
+
+TABLE_TOP = "\\begin{table}\n\\caption{Πίνακας}\\label{t}\n\\begin{tabular}{l}\n α \\\\\n\\end{tabular}\n\\end{table}\n\nΜετά.\n"
+TABLE_BOTTOM = "\\begin{table}\n\\begin{tabular}{l}\n α \\\\\n\\end{tabular}\n\\caption{Πίνακας}\\label{t}\n\\end{table}\n\nΜετά.\n"
+TABLE_BOOK = "\\begin{table}\n\\caption{Πίνακας}\n\\label{t}\n\\begin{tabular}{l}\n α \\\\\n\\end{tabular}\n\\end{table}\n\nΜετά.\n"
+
+
+def anchors(doc):
+    return [n["id"] for n in walk(doc["blocks"]) if n.get("t") == "anchor"]
+
+
+TABLE_C07 = ("\\begin{table}[h]\n\\begin{center}\n\\caption{Δεδομένα.} \\label{t}\n\\begin{tabular}{l}\n α \\\\\n"
+             "\\end{tabular}\n\\end{center}\n\\textit{Πηγή}: Ρώμη.\n\\end{table}\n\nΜετά.\n")   # c07:822
+
+
+@pytest.mark.parametrize("src", [TABLE_TOP, TABLE_BOTTOM, TABLE_BOOK, TABLE_C07,
+                                 TABLE_TOP.replace("\\label{t}", " \\label{t}")])
+def test_table_label_after_caption_is_kept(src):
+    r = accepts(src)
+    assert anchors(r.doc) == ["t"]
+    assert "TABLE_ID" not in {i["code"] for i in r.report["issues"]}
+
+
+@pytest.mark.parametrize("src", [TABLE_TOP, TABLE_BOTTOM])
+def test_table_label_is_checked(src):
+    r = accepts(src)
+    b = r.doc["blocks"]
+    assert b[0]["type"] == "table" and b[1]["content"][0]["t"] == "anchor"
+
+    def drop(d):
+        del d["blocks"][1]
+
+    def before(d):
+        d["blocks"].insert(0, d["blocks"].pop(1))
+
+    def into_next(d):
+        lab = d["blocks"].pop(1)["content"][0]
+        d["blocks"][1]["content"].insert(0, lab)
+
+    def into_table(d):
+        d["blocks"][0]["rows"][0]["cells"][0]["blocks"][0]["content"].append(d["blocks"].pop(1)["content"][0])
+    rejects(r, drop)
+    rejects(r, before)
+    rejects(r, into_table)
+    # the same place in reading order (right after the table = start of what follows): a soft
+    # boundary (\end{table}), documented residual, accepted
+    d = copy.deepcopy(r.doc)
+    into_next(d)
+    assert fid(r, d)["ok"]
+
+
 def test_book_exercise_lists_keep_their_numbering():
     r = accepts("\\section*{Ασκήσεις}\n\\begin{enumerate}[label=1.\\arabic*]\n\\item Α.\n\\item Β.\n\\end{enumerate}\n")
     assert lists(r.doc)[0]["options"] == r"label=1.\arabic*"

@@ -427,12 +427,14 @@ def _source_tokens(info: SourceInfo) -> list[tuple]:
     for r in info.refs:
         if r.kind == "label":
             at, state = r.start, r.at
-            end = info.float_ends.get(r.float_begin, -1) if r.float_begin >= 0 else -1
+            end = (info.table_tab_ends.get(r.float_begin, info.float_ends.get(r.float_begin, -1))
+                   if r.float_begin >= 0 else -1)
             if end >= 0:
                 # E1b: a \label standing directly in a figure is the figure's id; Pandoc lifts it
                 # and the builder writes it after the figure body, wherever it stands in the source
-                # (in a block of its own there, or not: a block MAY start, as at \end{figure})
-                at, state = end, MarkState(False, HB_ENV, True)
+                # (in a block of its own there, or not: a block MAY start, as at \end{figure}).
+                # Β1: the same for a table, where the label is written right after the table
+                at, state = end, MarkState(False, HB_ENV, r.at.fig if r.at else True)
             markers.append((at, ("@label", f"label|{r.key}"), state))
         else:
             markers.append((r.start, ("@ref", f"{r.kind}|{r.key}"), r.at))

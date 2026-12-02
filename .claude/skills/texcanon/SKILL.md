@@ -107,7 +107,6 @@ $env:TEXINPUTS = "$root\book-src;"; $env:SOURCE_DATE_EPOCH = "1764460800"; $env:
 
 **Πριν πεις ότι φταίει η πηγή,** έλεγξε τις γνωστές ψευδείς αποτυχίες του ελέγχου (Β1–Β4 στο `docs/research/2026-12-01-fidelity-attack-round2.md`):
 
-- `\caption{}\label{}` σε `table`,
 - κενό `\verb||` ή `\emph{}` ανάμεσα σε κενά,
 - `$..$` μέσα σε `\text{}`,
 - `longtable`/`tabularx`.
