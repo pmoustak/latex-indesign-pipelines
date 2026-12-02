@@ -340,7 +340,9 @@ class _Reader:
                 self.chars(n["v"], line, "text", n)
             elif t == "math":
                 _only(n, INLINE_KEYS["math"], "math")
+                self.marker("@math[", n["mode"], line, n)       # Α3: the ends of the formula
                 self.chars(n["tex"], line, "math", n, n["mode"])
+                self.marker("@math]", n["mode"], line, n)
             elif t == "code" and "v" in n:          # \verb: literal text
                 _only(n, INLINE_KEYS["verb"], "verb")
                 self.verbs.append((n["v"], n.get("visible_space") is True))
@@ -438,7 +440,9 @@ def _source_tokens(info: SourceInfo) -> list[tuple]:
         markers.append((g.start, ("@image", json.dumps([g.path, g.options], ensure_ascii=False)), g.at))
     for off, kind, payload in info.marks:
         markers.append((off, (kind, payload), info.mark_state.get((off, kind))))
-    markers.sort(key=lambda t: t[0])                # stable
+    # stable; the end of a formula is recorded just after its closing delimiter, where a \label
+    # or \index may start too: the formula ends first
+    markers.sort(key=lambda t: (t[0], t[1][0] != "@math]"))
     stream = info.stream
     out: list[tuple] = []
     mi, nm = 0, len(markers)

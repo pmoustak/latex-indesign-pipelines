@@ -383,6 +383,54 @@ def test_list_options_stay_on_their_list_after_an_unconverted_list():
     assert not [m for m in f["mismatches"] if m["op"] in ("moved", "order")], f["mismatches"]
 
 
+def math_nodes(doc):
+    return [n for n in walk(doc["blocks"]) if n.get("t") == "math"]
+
+
+def split_math(at):
+    def fn(d):
+        lst = content_lists(d)[0]
+        k = find(lst, "math")
+        m = lst[k]
+        a, b = dict(m, tex=m["tex"][:at]), dict(copy.deepcopy(m), tex=m["tex"][at:])
+        lst[k:k + 1] = [a, b]
+    return fn
+
+
+def test_formula_split_fails():
+    r = accepts("Πριν $a=b$ μετά.\n")
+    rejects(r, split_math(2))                       # $a=$$b$
+    r = accepts("Πριν \\[ x+y \\] μετά.\n")
+    rejects(r, split_math(2))
+
+
+def test_formulas_merged_fail():
+    r = accepts("Πριν $a$ $b$ μετά.\n")
+
+    def merge(d):
+        lst = content_lists(d)[0]
+        k = find(lst, "math")
+        assert lst[k + 1]["v"] == " " and lst[k + 2]["t"] == "math"
+        lst[k:k + 3] = [dict(lst[k], tex=lst[k]["tex"] + " " + lst[k + 2]["tex"])]
+    rejects(r, merge)                               # $a b$
+    r = accepts("Πριν $a$$b$ μετά.\n")
+
+    def merge_adjacent(d):
+        lst = content_lists(d)[0]
+        k = find(lst, "math")
+        lst[k:k + 2] = [dict(lst[k], tex=lst[k]["tex"] + lst[k + 1]["tex"])]
+    rejects(r, merge_adjacent)                      # $ab$
+
+
+@pytest.mark.parametrize("src", ["Πριν $a$ $b$ μετά.\n", "$x$,$y$ και $$z$$.\n", "Α \\(a\\) β \\[b\\] γ.\n",
+                                 "\\begin{align}\na &= b\n\\end{align}\n", "Λεζάντα\\index{s}{$x$ όρος} εδώ.\n",
+                                 # a marker right after the closing delimiter: the formula ends first
+                                 "Τύπος $a$\\index{s}{λ} εδώ.\n", "Τύπος $a$\\footnote{Σ.} εδώ.\n",
+                                 "\\begin{align}\na &= b\n\\end{align}\\label{e}\nΜετά.\n"])
+def test_formulas_pass(src):
+    accepts(src)
+
+
 def test_book_exercise_lists_keep_their_numbering():
     r = accepts("\\section*{Ασκήσεις}\n\\begin{enumerate}[label=1.\\arabic*]\n\\item Α.\n\\item Β.\n\\end{enumerate}\n")
     assert lists(r.doc)[0]["options"] == r"label=1.\arabic*"

@@ -68,7 +68,9 @@ def oracle(doc: dict) -> list[tuple]:
         if t == "text":
             text(n["v"], "text")
         elif t == "math":
+            marker("@math[", "")                # Α3: the two ends of a formula are part of what prints
             text(n["tex"], "math")
+            marker("@math]", "")
         elif t == "url":
             text(n["v"], "url")
         elif t == "code" and "v" in n:
@@ -506,8 +508,46 @@ def m_space_at_marker(doc, rng):
     return False
 
 
+def m_math_split(doc, rng):
+    """Round 2, Α3: one formula becomes two ($a=b$ -> $a=$$b$)."""
+    c = [(l, i) for k, l in lists_of(doc) if k == "inlines" for i, n in enumerate(l)
+         if isinstance(n, dict) and n.get("t") == "math" and len(n["tex"].strip()) > 1]
+    if not c:
+        return False
+    l, i = rng.choice(c)
+    tex = l[i]["tex"]
+    cuts = [j for j in range(1, len(tex)) if tex[j - 1] not in " \t\r\n" and tex[j] not in " \t\r\n"]
+    if not cuts:
+        return False
+    j = rng.choice(cuts)
+    l[i:i + 1] = [dict(l[i], tex=tex[:j]), dict(copy.deepcopy(l[i]), tex=tex[j:])]
+    return True
+
+
+def m_math_merge(doc, rng):
+    """Round 2, Α3: two formulas, adjacent or one space apart, become one ($a$ $b$ -> $a b$)."""
+    c = []
+    for k, l in lists_of(doc):
+        if k != "inlines":
+            continue
+        for i, n in enumerate(l):
+            if not (isinstance(n, dict) and n.get("t") == "math"):
+                continue
+            if i + 1 < len(l) and l[i + 1].get("t") == "math" and l[i + 1]["mode"] == n["mode"]:
+                c.append((l, i, 2, ""))
+            elif (i + 2 < len(l) and is_text(l[i + 1]) and l[i + 1]["v"] == " "
+                  and l[i + 2].get("t") == "math" and l[i + 2]["mode"] == n["mode"]):
+                c.append((l, i, 3, " "))
+    if not c:
+        return False
+    l, i, span, sep = rng.choice(c)
+    l[i:i + span] = [dict(l[i], tex=l[i]["tex"] + sep + l[i + span - 1]["tex"])]
+    return True
+
+
 EFFECTIVE = {
     "char_edit": m_char_edit, "ws_edit": m_ws_edit, "space_at_marker": m_space_at_marker,
+    "math_split": m_math_split, "math_merge": m_math_merge,
     "list_delete": m_list_delete, "list_duplicate": m_list_duplicate, "list_swap": m_list_swap,
     "list_move": m_list_move, "list_reverse": m_list_reverse, "list_rotate": m_list_rotate,
     "move_other": m_move_other, "move_note": m_move_note, "float_move": m_float_move,
@@ -675,6 +715,8 @@ for i in x:
 εε & ζζ \\
 \end{tabular}
 \end{table}
+
+Δύο τύποι $a+1$ $b$ και κολλητοί $c$$d=2$ στη σειρά.
 
 Τελική παράγραφος.
 """

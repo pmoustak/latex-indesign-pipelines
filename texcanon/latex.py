@@ -661,6 +661,10 @@ class _Analyzer:
             self.buf.append(ch)
             self.buf_off.append(a + off if ch != " " else -1)
         if self.kind != "index":
+            # Α3: the two ends of the formula are zero-width markers, so a formula split in two
+            # or two formulas merged into one do not give the same sequence
+            self.mark(start, "@math[", mode)
+            self.mark(k + dlen, "@math]", mode)     # after the closing delimiter (first at a tie)
             # whitespace between two characters of the formula is kept (it is printed inside
             # \text{..} and separates a control word from a letter); the text-level whitespace
             # before the formula belongs to its first character
