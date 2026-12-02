@@ -20,6 +20,7 @@ description: Use when working on the Propobos LaTeX→InDesign book pipeline (te
 | Να ερμηνεύσω ένα εύρημα και να προτείνω διόρθωση | §3 |
 | Άγνωστη εντολή (UNKNOWN_COMMAND) | §4 |
 | Κλείσιμο συνεδρίας | §5 |
+| Να διαβάσω αποτυχία πιστότητας (`report.fidelity`) | §6 |
 
 Όλες οι εντολές τρέχουν από το repository `C:\Users\User1\Desktop\Peri-M\La2X2In\latex-indesign-pipelines`, με το `.venv\Scripts\python.exe`.
 
@@ -85,6 +86,30 @@ $env:TEXINPUTS = "$root\book-src;"; $env:SOURCE_DATE_EPOCH = "1764460800"; $env:
 ## §5 Κλείσιμο συνεδρίας
 
 Ενημέρωσε το `CHANGELOG.md` στην ενότητα `[Unreleased]`. Ενημέρωσε επίσης το `CLAUDE.md` και αυτό το skill, αν άλλαξαν εντολές, διαδρομές ή διαδικασίες. Το hook Stop ελέγχει ότι κάθε commit έχει καταγραφεί.
+
+## §6 Αποτυχία πιστότητας
+
+Το `report.fidelity` έχει `ok`, `obligations` (`content`, `order`, `whitespace`, …), `mismatches` (με `op`: `replace`/`delete`/`insert`/`moved`/`order`), `whitespace` και `sequences`. Οι κανόνες είναι πλήρεις στο docstring του `texcanon/fidelity.py`.
+
+| Κωδικός | Τι σημαίνει |
+|---|---|
+| `op: moved` / `order` | Το περιεχόμενο είναι ίδιο, αλλά άλλαξε θέση |
+| `WHITESPACE_LOST` / `WHITESPACE_ADDED` | Κενό που τυπώνει η μηχανή λείπει από το έγγραφο, ή προστέθηκε κενό που η μηχανή δεν τυπώνει |
+| `WHITESPACE_FORM` | Διπλό κενό, tab ή αλλαγή γραμμής στο κείμενο, ή κενό στην άκρη μπλοκ ή τύπου |
+| `BLOCK_SPLIT` / `BLOCK_MERGED` | Αρχή μπλοκ στο έγγραφο χωρίς όριο του ίδιου είδους στην πηγή, ή όριο της πηγής (`\item`, κελί, γραμμή, κενή γραμμή, υποσημείωση) που χάθηκε |
+| `RAW_NODE`, `EMPTY_BLOCK`, `INVALID_DOC` | Ακατέργαστο LaTeX ή γραμμή που δεν υπάρχει στην πηγή, κενό μπλοκ, άγνωστος κόμβος ή κλειδί |
+| `CODE_TEXT`, `VERB_TEXT`, `VERB_STAR` | Ο κώδικας ή το `\verb` διαφέρει από την πηγή, ή άλλαξε η σημαία του `\verb*` |
+| `CAPTION_COUNT/TEXT/PLACE/SPLIT` | Λεζάντα που λείπει, διαφέρει, βρίσκεται σε άλλο float, ή άλλαξε το όριο short/long |
+| `INDEX_FIELDS`, `URL_WHITESPACE` | Πεδία λήμματος που δεν βγαίνουν από το `raw`, ή κενό μέσα σε διεύθυνση |
+
+**Πριν πεις ότι φταίει η πηγή,** έλεγξε τις γνωστές ψευδείς αποτυχίες του ελέγχου (Β1–Β4 στο `docs/research/2026-12-01-fidelity-attack-round2.md`):
+
+- `\caption{}\label{}` σε `table`,
+- κενό `\verb||` ή `\emph{}` ανάμεσα σε κενά,
+- `$..$` μέσα σε `\text{}`,
+- `longtable`/`tabularx`.
+
+Το ίδιο έγγραφο έχει και τις γνωστές παρακάμψεις (Α1–Α9). Όσο είναι ανοιχτές, ένα `ok: true` **δεν** εγγυάται τα κενά γύρω από παραπομπές και υποσημειώσεις, ούτε τη θέση των λημμάτων ευρετηρίου ανάμεσα σε παραγράφους. Και τα δύο ελέγχονται στο PDF.
 
 ## Συνηθισμένα λάθη
 
