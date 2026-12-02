@@ -65,7 +65,7 @@ from collections import Counter
 
 from .indexterm import parse_index
 from .latex import (HB_BRK, HB_CELL, HB_ENV, HB_ITEM, HB_NOTE, HB_PAR, HB_ROW, TOKEN_RE, MarkState,
-                    PChar, SourceInfo, verbatim_text)
+                    PChar, SourceInfo, list_payload, verbatim_text)
 from .preprocess import Prepared
 
 MAX_REPORTED = 200
@@ -117,10 +117,10 @@ _SRC = {"src"}
 BLOCK_KEYS = {
     "para": {"type", "src", "content"}, "marks": {"type", "src", "content"},
     "heading": {"type", "level", "command", "src", "content"},
-    "list": {"type", "ordered", "start", "src", "items"},
+    "list": {"type", "ordered", "start", "options", "src", "items"},
     "container": {"type", "env", "element", "src", "title", "blocks"},
     "group": {"type", "env", "src", "blocks"}, "quote": {"type", "env", "src", "blocks"},
-    "deflist": {"type", "src", "items"},
+    "deflist": {"type", "options", "src", "items"},
     "figure": {"type", "src", "blocks", "short_caption", "caption"},
     "table": {"type", "src", "short_caption", "caption", "columns", "rows"},
     "code": {"type", "env", "options", "src", "text"},
@@ -253,7 +253,7 @@ class _Reader:
             self.inlines(b["content"])
         elif t == "list":
             kind = "ordered" if b["ordered"] is True else "bullet"
-            self.marker("@list", kind, line, b)
+            self.marker("@list", list_payload(kind, b.get("options")), line, b)
             for item in b["items"]:
                 self.start(D_ITEM)
                 self.blocks(item)
@@ -265,7 +265,7 @@ class _Reader:
         elif t in ("group", "quote"):
             self.blocks(b["blocks"])
         elif t == "deflist":
-            self.marker("@list", "def", line, b)
+            self.marker("@list", list_payload("def", b.get("options")), line, b)
             for item in b["items"]:
                 _only(item, DEFITEM_KEYS, "deflist item")
                 self.start(D_ITEM)

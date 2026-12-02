@@ -251,6 +251,20 @@ class MarkState:
 
 
 @dataclass
+class ListEnv:
+    """An itemize / enumerate / description environment, in the order of its \\begin."""
+    kind: str               # "bullet" | "ordered" | "def"
+    begin: int
+    line: int
+    options: str | None     # the optional argument exactly as written ([label=\thechapter.\arabic{*}])
+
+
+def list_payload(kind: str, options: str | None) -> str:
+    """Payload of the "@list" marker: the kind, and the optional argument when there is one."""
+    return kind if options is None else f"{kind}[{options}]"
+
+
+@dataclass
 class Graphic:
     path: str
     options: str | None
@@ -416,6 +430,7 @@ class SourceInfo:
     spacing_spans: list[tuple[int, int]] = field(default_factory=list)
     # MarkState of the "@note[" and "@link" marks, by (offset, kind)
     mark_state: dict[tuple[int, str], MarkState] = field(default_factory=dict)
+    lists: list[ListEnv] = field(default_factory=list)
 
 
 class _Analyzer:
@@ -854,9 +869,7 @@ class _Analyzer:
         self.info.commands.append(("env:" + (cls or "unknown"), name, line))
         self.sep()
         self.pending_hb |= HB_ENV
-        if name in LIST_ENVS:
-            self.mark(i, "@list", LIST_ENVS[name])
-        elif cls == "tabular":
+        if cls == "tabular":
             self.mark(i, "@table")
         if cls == "verbatim":
             endtok = "\\end{" + name + "}"
@@ -896,7 +909,16 @@ class _Analyzer:
             args, k = read_args(s, k, env.get("args", "") if env else "")
         except LatexError as ex:
             self.error(f"\\begin{{{name}}}: {ex}", i)
+            if name in LIST_ENVS:
+                self.info.lists.append(ListEnv(LIST_ENVS[name], i, line, None))
+                self.mark(i, "@list", LIST_ENVS[name])
             return k
+        if name in LIST_ENVS:
+            # Α7: the optional argument (label=\thechapter.\arabic{*}, (a) ...) sets what the items
+            # print as their numbers; Pandoc drops it, the canonical list keeps it as "options"
+            opts = next((s[a.start:a.end] for a in args if a.kind == "o"), None)
+            self.info.lists.append(ListEnv(LIST_ENVS[name], i, line, opts))
+            self.mark(i, "@list", list_payload(LIST_ENVS[name], opts))
         title = None
         for arg in args:
             if arg.kind in "om":

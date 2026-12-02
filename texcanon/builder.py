@@ -20,6 +20,7 @@ from .preprocess import Prepared
 
 FORMAT_VERSION = "0.1"
 VERB_RE = re.compile("⟦V(\\d+)⟧")
+LIST_BEGIN_RE = re.compile(r"\\begin\s*\{(?:itemize|enumerate|description)\}")
 HEADING_COMMANDS = ("part", "chapter", "section", "subsection", "subsubsection", "paragraph")
 INLINE_TAGS = {"Emph": "emph", "Strong": "strong", "SmallCaps": "smallcaps", "Underline": "u",
                "Superscript": "sup", "Subscript": "sub", "Strikeout": "strike"}
@@ -63,7 +64,7 @@ class Builder:
         self.issues: list[dict] = []
         self.layout: Counter = Counter()
         self.empty_formats = 0
-        self.cap_i = self.tab_i = self.verb_i = self.gfx_i = self.vrb_i = 0
+        self.cap_i = self.tab_i = self.verb_i = self.gfx_i = self.vrb_i = self.list_i = 0
         self.heading_cmd = {line: name for cls, name, line in info.commands if name in HEADING_COMMANDS}
 
     # ------------------------------------------------------------------ helpers
@@ -97,7 +98,23 @@ class Builder:
         if self.vrb_i != len(self.info.verbs):
             self.issue("error", "VERB_COUNT",
                        f"\\verb: {len(self.info.verbs)} στην πηγή, {self.vrb_i} στο έγγραφο", 0)
+        if self.list_i != len(self.info.lists):
+            self.issue("error", "LIST_COUNT",
+                       f"Λίστες: {len(self.info.lists)} στην πηγή, {self.list_i} στο έγγραφο", 0)
         return {"texcanon": FORMAT_VERSION, "lang": self.p.base_lang, "blocks": blocks}
+
+    def list_options(self, kind: str, node: dict) -> None:
+        """Α7: the optional argument of the source list, in the order of the \\begin (Pandoc's
+        lists come in the same pre-order).  Call before the items are built."""
+        k = self.list_i
+        self.list_i += 1
+        src = self.info.lists[k] if k < len(self.info.lists) else None
+        if src is None or src.kind != kind:
+            self.issue("error", "LIST_COUNT", f"Λίστα {kind} του Pandoc χωρίς αντίστοιχη λίστα στην πηγή "
+                       f"({src.kind if src else 'καμία'})")
+            return
+        if src.options is not None:
+            node["options"] = src.options
 
     # ------------------------------------------------------------------ blocks
     def blocks(self, bl: list) -> list:
@@ -166,8 +183,9 @@ class Builder:
         if t in ("BulletList", "OrderedList"):
             line = self.line
             attrs, items = (c[0], c[1]) if t == "OrderedList" else (None, c)
-            node = {"type": "list", "ordered": t == "OrderedList", "src": {"line": line},
-                    "items": self.scoped(lambda: [self.blocks(it) for it in items])}
+            node = {"type": "list", "ordered": t == "OrderedList", "src": {"line": line}}
+            self.list_options("ordered" if t == "OrderedList" else "bullet", node)
+            node["items"] = self.scoped(lambda: [self.blocks(it) for it in items])
             if attrs:
                 node["start"] = attrs[0]
             return node
@@ -188,8 +206,11 @@ class Builder:
         if t == "RawBlock":
             return self.para([{"t": "RawInline", "c": c}])
         if t == "DefinitionList":
-            return {"type": "deflist", "src": {"line": self.line}, "items": self.scoped(lambda: [
-                {"term": self.inlines(term), "defs": [self.blocks(d) for d in defs]} for term, defs in c])}
+            node = {"type": "deflist", "src": {"line": self.line}}
+            self.list_options("def", node)
+            node["items"] = self.scoped(lambda: [
+                {"term": self.inlines(term), "defs": [self.blocks(d) for d in defs]} for term, defs in c])
+            return node
         if t == "HorizontalRule":
             return {"type": "rule", "src": {"line": self.line}}
         self.issue("error", "UNSUPPORTED_BLOCK", f"Μη υποστηριζόμενο στοιχείο Pandoc: {t}")
@@ -488,6 +509,9 @@ class Builder:
         if events is None:
             self.issue("error", "UNCONVERTED_RAW", f"Ακατέργαστο LaTeX που δεν μετατράπηκε: {clean.strip()}")
             self.put({"t": "raw", "tex": clean, "src": {"line": self.line}})
+            # the source lists inside stay raw: skip them, so that the options of the lists
+            # after them stay on their own list (Α7)
+            self.list_i += len(LIST_BEGIN_RE.findall(clean))
             return
         opened: list[dict] = []
         for ev in events:

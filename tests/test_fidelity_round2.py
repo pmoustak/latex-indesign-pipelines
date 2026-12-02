@@ -311,3 +311,78 @@ def test_figure_label_moved_out_of_the_figure_fails():
 ])
 def test_markers_in_their_own_block_pass(src):
     accepts(src)
+
+
+# =========================================================================== Α7: the optional argument of a list
+# \begin{enumerate}[label=\thechapter.\arabic{*}] prints "1.1", "1.2" ...; Pandoc drops it.  The
+# canonical list keeps it verbatim in "options" and the check compares it in the list marker.
+
+CHAPTER_LABEL = r"label=\thechapter.\arabic{*}"
+LIST_SRC = r"""\begin{enumerate}[label=\thechapter.\arabic{*}]
+\item Πρώτη άσκηση.
+  \begin{enumerate}[(a)]
+  \item Σκέλος.
+  \end{enumerate}
+\item Δεύτερη άσκηση.
+\end{enumerate}
+
+\begin{itemize}[label=--]
+\item Κουκκίδα.
+\end{itemize}
+
+\begin{description}
+\item[Όρος] Ορισμός.
+\end{description}
+
+\begin{enumerate}
+\item Χωρίς όρισμα.
+\end{enumerate}
+"""
+
+
+def lists(doc):
+    return [n for n in walk(doc["blocks"]) if n.get("type") in ("list", "deflist")]
+
+
+def test_list_options_are_kept_verbatim():
+    r = accepts(LIST_SRC)
+    assert [l.get("options") for l in lists(r.doc)] == [CHAPTER_LABEL, "(a)", "label=--", None, None]
+    assert r.report["schema_errors"] == []
+
+
+def test_description_with_options_is_refused_not_lost():
+    """Pandoc cannot read \\begin{description}[..] and leaves raw LaTeX: a failure, never a silent loss
+    (0 such lists in the book)."""
+    r = run("\\begin{description}[style=nextline]\n\\item[Όρος] Ορισμός.\n\\end{description}\n")
+    assert not fid(r)["ok"] and "RAW_NODE" in codes(fid(r))
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda d: lists(d)[0].pop("options"),                                   # dropped (the old pipeline)
+    lambda d: lists(d)[0].__setitem__("options", r"label=\arabic*."),      # changed
+    lambda d: lists(d)[4].__setitem__("options", "(i)"),                    # invented
+    lambda d: lists(d)[3].__setitem__("options", "style=nextline"),         # description
+    lambda d: (lists(d)[0].__setitem__("options", "(a)"),                   # swapped outer / inner
+               lists(d)[1].__setitem__("options", CHAPTER_LABEL)),
+])
+def test_list_options_are_checked(mutate):
+    r = accepts(LIST_SRC)
+    f = rejects(r, mutate)
+    assert any("list" in m["kinds"] or "marker" in m["kinds"] for m in f["mismatches"]), f   # not INVALID_DOC
+
+
+def test_list_options_stay_on_their_list_after_an_unconverted_list():
+    """c02:153: a list Pandoc cannot convert stays raw; the options of the lists after it must
+    not slide onto the wrong list (they did, and the check caught it as 'moved')."""
+    r = run("\\begin{description}[style=nextline]\n\\item[Όρος] Ορισμός.\n\\end{description}\n\n"
+            "\\begin{itemize}\n\\item Πρώτη.\n\\end{itemize}\n\n"
+            "\\begin{enumerate}[(a)]\n\\item Δεύτερη.\n\\end{enumerate}\n")
+    assert [l.get("options") for l in lists(r.doc)] == [None, "(a)"]
+    assert "LIST_COUNT" not in {i["code"] for i in r.report["issues"]}
+    f = fid(r)
+    assert not [m for m in f["mismatches"] if m["op"] in ("moved", "order")], f["mismatches"]
+
+
+def test_book_exercise_lists_keep_their_numbering():
+    r = accepts("\\section*{Ασκήσεις}\n\\begin{enumerate}[label=1.\\arabic*]\n\\item Α.\n\\item Β.\n\\end{enumerate}\n")
+    assert lists(r.doc)[0]["options"] == r"label=1.\arabic*"
