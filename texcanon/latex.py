@@ -240,12 +240,23 @@ class Tabular:
     row_lines: list[int]
 
 
+@dataclass(frozen=True)
+class MarkState:
+    """What precedes a zero-width marker of the printed sequence (\\ref, \\includegraphics, the
+    footnote mark, \\index, \\label, \\href): whitespace, the structural boundaries (HB_* bits)
+    since the previous printed character or printing marker, and whether it stands in a figure."""
+    ws: bool
+    hb: int
+    fig: bool
+
+
 @dataclass
 class Graphic:
     path: str
     options: str | None
     line: int
     start: int = -1     # offset of the command
+    at: MarkState | None = None
 
 
 @dataclass
@@ -281,6 +292,7 @@ class IndexEntry:
     line: int
     start: int
     end: int
+    at: MarkState | None = None
 
 
 @dataclass
@@ -290,6 +302,7 @@ class RefEntry:
     line: int
     start: int = -1     # offset of the command
     float_begin: int = -1   # \label standing directly in a figure: offset of that begin{figure}
+    at: MarkState | None = None
 
 
 def _single(c: PChar) -> bool:
@@ -401,6 +414,8 @@ class SourceInfo:
     # (start, end) of \hspace / \hfill / \phantom / \hphantom in text (arguments included, the
     # spaces a bare control word swallows not): Pandoc drops them, the words would fuse (Δ3)
     spacing_spans: list[tuple[int, int]] = field(default_factory=list)
+    # MarkState of the "@note[" and "@link" marks, by (offset, kind)
+    mark_state: dict[tuple[int, str], MarkState] = field(default_factory=dict)
 
 
 class _Analyzer:
@@ -420,6 +435,7 @@ class _Analyzer:
         self.pending_brk = True
         self.pending_hb = HB_START
         self.caption_end = -1       # offset after the last \caption
+        self.heading_end = -1       # offset after the last heading command
         self.nl = 0                 # line ends in the whitespace run being read (2 = blank line)
 
     # -- content buffer (words) and printed stream
@@ -671,6 +687,9 @@ class _Analyzer:
         self.sep()
         if name == "verb":
             return self.verb(i, j, line)
+        # what precedes the command, for the marker it may yield (see MarkState)
+        at = MarkState(self.pending_ws, self.pending_hb,
+                       any(n.rstrip("*") == "figure" for n, _ in self.env_stack))
         if cls == "space" or (cls == "layout" and name in SPACING_LAYOUT):
             self.space()
         if name == "item":
@@ -723,7 +742,9 @@ class _Analyzer:
                     self.pending_hb |= HB_ENV
                 note = name == "footnote" and arg.kind == "M"
                 if note:
-                    self.pending_hb |= HB_NOTE
+                    # the footnote mark prints: what preceded it is its own (like a character's)
+                    self.info.mark_state[(arg.start, "@note[")] = at
+                    self.pending_hb = HB_NOTE
                     self.mark(arg.start, "@note[")
                 saved = self.kind
                 if name == "index":
@@ -741,16 +762,28 @@ class _Analyzer:
             self.pending_hb |= HB_ENV
         if name == "href" and args and args[0].kind == "m":
             self.mark(i, "@link", unescape_url(s[args[0].start:args[0].end].strip()))
+            self.info.mark_state[(i, "@link")] = at
         if name == "index" and len(args) == 2:
             self.info.indexes.append(IndexEntry(s[args[0].start:args[0].end].strip(),
                                                 s[args[1].start:args[1].end], line,
-                                                args[1].start, args[1].end))
+                                                args[1].start, args[1].end, at))
         elif name in REF_COMMANDS and args:
             top = self.env_stack[-1] if self.env_stack else None
             # Pandoc makes a \label that follows its \caption directly the id of the figure
             after_caption = self.caption_end >= 0 and skip_ws(s, self.caption_end) == i
             fb = top[1] if name == "label" and top and top[0].rstrip("*") == "figure" and after_caption else -1
-            self.info.refs.append(RefEntry(name, s[args[0].start:args[0].end].strip(), line, i, fb))
+            if (name == "label" and self.heading_end >= 0 and skip_ws(s, self.heading_end) == i
+                    and "\n" not in s[self.heading_end:i]):
+                # Pandoc makes a \label that directly follows a heading the heading's id, and the
+                # builder writes it inside the heading: it belongs there.  On a later line the
+                # line marker of preprocess stands between them, and the label opens the next
+                # paragraph instead (a soft boundary, HB_ENV, as for any marker after a heading)
+                at = MarkState(at.ws, 0, at.fig)
+            self.info.refs.append(RefEntry(name, s[args[0].start:args[0].end].strip(), line, i, fb, at))
+            if name != "label":
+                # \ref prints a number: what preceded it is its own (like a character's)
+                self.pending_ws = False
+                self.pending_hb = 0
         if name in TEXT_COMMANDS:
             self.add(TEXT_COMMANDS[name], i, end=k)
         if cls == "layout" and name in SPACING_LAYOUT and self.kind == "text":
@@ -760,7 +793,12 @@ class _Analyzer:
         if name == "includegraphics":
             opts = next((s[a.start:a.end] for a in args if a.kind == "o"), None)
             path = next((s[a.start:a.end] for a in args if a.kind == "m"), "")
-            self.info.graphics.append(Graphic(path.strip(), opts, line, i))
+            self.info.graphics.append(Graphic(path.strip(), opts, line, i, at))
+            # the picture prints: what preceded it is its own (like a character's)
+            self.pending_ws = False
+            self.pending_hb = 0
+        elif name in HEADING_LEVEL:
+            self.heading_end = k
         elif name == "caption":
             self.caption_end = k
             self.info.captions.append(line)

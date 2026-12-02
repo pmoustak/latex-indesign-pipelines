@@ -1,0 +1,313 @@
+r"""Round 2 of the adversarial review of the fidelity check
+(docs/research/2026-12-01-fidelity-attack-round2.md): every confirmed bypass must fail, every
+confirmed false failure must pass.  One section per finding, in the order they were fixed.
+"""
+import copy
+from pathlib import Path
+
+import pytest
+
+from texcanon import pandoc
+from texcanon.fidelity import check
+from texcanon.pipeline import convert, convert_file
+
+try:
+    EXE = pandoc.find_pandoc()
+except pandoc.PandocError:          # pragma: no cover
+    EXE = None
+pytestmark = pytest.mark.skipif(EXE is None, reason="Pandoc not available")
+
+C01 = Path(__file__).resolve().parents[2] / "c01.tex"
+
+
+def run(src):
+    return convert(src, exe=EXE)
+
+
+def fid(res, doc=None):
+    return check(res.info, res.prepared, doc if doc is not None else res.doc)
+
+
+def walk(node):
+    if isinstance(node, dict):
+        yield node
+        for v in node.values():
+            yield from walk(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from walk(v)
+
+
+def nodes(doc, t):
+    return [n for n in walk(doc["blocks"]) if n.get("t") == t or n.get("type") == t]
+
+
+def accepts(src):
+    res = run(src)
+    f = fid(res)
+    assert f["ok"], f
+    return res
+
+
+def rejects(res, fn):
+    d = copy.deepcopy(res.doc)
+    fn(d)
+    f = fid(res, d)
+    assert not f["ok"], f"mutation accepted: {f}"
+    return f
+
+
+def codes(f):
+    return [w["code"] for w in f["whitespace"]] + [s["code"] for s in f["sequences"]]
+
+
+def content_lists(doc):
+    """Every inline list that belongs to a block (para / marks / heading content), in order."""
+    return [n["content"] for n in walk(doc["blocks"]) if isinstance(n.get("content"), list)]
+
+
+def find(lst, t):
+    return next(k for k, n in enumerate(lst) if n.get("t") == t)
+
+
+# =========================================================================== Α1: whitespace at markers
+# A marker that prints something (\ref, \includegraphics, the footnote mark) is compared like a
+# printed character: the whitespace before it, and after it, is strict, and at the start of a
+# block it is the block's first token.  \index and \label print nothing; LaTeX keeps one space
+# across them (\@bsphack/\@esphack), so the side of the space does not matter for them.
+
+def strip_text_before(t):
+    def fn(d):
+        for lst in content_lists(d):
+            for k, n in enumerate(lst):
+                if n.get("t") == t and k and lst[k - 1].get("t") == "text":
+                    lst[k - 1]["v"] = lst[k - 1]["v"].rstrip(" ")
+                    return
+        raise AssertionError("no text before " + t)
+    return fn
+
+
+def move_space_after(t):
+    def fn(d):
+        for lst in content_lists(d):
+            for k, n in enumerate(lst):
+                if n.get("t") == t and k and lst[k - 1].get("t") == "text" and lst[k + 1].get("t") == "text":
+                    lst[k - 1]["v"] = lst[k - 1]["v"].rstrip(" ")
+                    lst[k + 1]["v"] = " " + lst[k + 1]["v"]
+                    return
+        raise AssertionError("no text around " + t)
+    return fn
+
+
+@pytest.mark.parametrize("src,t", [("Σχήμα \\ref{a} δείχνει.\n", "xref"),
+                                   ("Λέξη \\footnote{Σημείωση εδώ.}επόμενη λέξη.\n", "note"),
+                                   ("Λέξη \\footnote{Σημείωση εδώ.} επόμενη λέξη.\n", "note"),
+                                   ("Πριν \\includegraphics{a.png} μετά.\n", "image")])
+def test_space_before_a_printing_marker_is_strict(src, t):
+    r = accepts(src)
+    f = rejects(r, strip_text_before(t))
+    assert "WHITESPACE_LOST" in codes(f), f
+
+
+@pytest.mark.parametrize("src,t", [("Δες a \\ref{x}b τέλος.\n", "xref"),
+                                   ("Δες a \\includegraphics{x.png}b τέλος.\n", "image")])
+def test_space_moved_across_a_printing_marker_fails(src, t):
+    r = accepts(src)
+    rejects(r, move_space_after(t))
+
+
+def test_space_added_before_a_footnote_mark_fails():
+    r = accepts("Λέξη\\footnote{Σημείωση εδώ.}επόμενη.\n")
+
+    def add(d):
+        lst = content_lists(d)[0]
+        lst[find(lst, "note") - 1]["v"] += " "
+    f = rejects(r, add)
+    assert "WHITESPACE_ADDED" in codes(f), f
+
+
+def test_space_between_two_notes_is_strict():
+    r = accepts("Α\\footnote{x.} \\footnote{y.}Β.\n")
+
+    def drop(d):
+        lst = content_lists(d)[0]
+        k = find(lst, "note")
+        assert lst[k + 1] == {"t": "text", "v": " ", "lang": lst[k + 1]["lang"], "src": lst[k + 1]["src"]}
+        del lst[k + 1]
+    rejects(r, drop)
+
+
+@pytest.mark.parametrize("src,t", [("\\ref{x} δείχνει ότι.\n", "xref"),
+                                   ("\\includegraphics{a.png} δείχνει.\n", "image"),
+                                   ("\\begin{itemize}\n\\item \\ref{x} δείχνει.\n\\end{itemize}\n", "xref")])
+def test_space_after_a_block_initial_printing_marker_is_strict(src, t):
+    r = accepts(src)
+
+    def drop(d):
+        for lst in content_lists(d):
+            k = next((k for k, n in enumerate(lst) if n.get("t") == t), None)
+            if k is not None:
+                assert lst[k + 1]["v"].startswith(" ")
+                lst[k + 1]["v"] = lst[k + 1]["v"][1:]
+                return
+        raise AssertionError
+    f = rejects(r, drop)
+    assert "WHITESPACE_LOST" in codes(f), f
+
+
+def test_space_added_after_a_block_initial_ref_fails():
+    r = accepts("\\ref{x}δείχνει ότι.\n")
+
+    def add(d):
+        lst = content_lists(d)[0]
+        lst[find(lst, "xref") + 1]["v"] = " " + lst[find(lst, "xref") + 1]["v"]
+    f = rejects(r, add)
+    assert "WHITESPACE_ADDED" in codes(f), f
+
+
+@pytest.mark.parametrize("src", ["\\index{s}{λήμμα} Αλφα βήτα.\n", "\\index{s}{λήμμα}\nΑλφα βήτα.\n",
+                                 "\\label{p} Αλφα βήτα.\n", "\\label{p}\\index{s}{λ}\nΑλφα βήτα.\n",
+                                 "Πριν.\n\n\\index{s}{λήμμα}\nΑλφα βήτα.\n",
+                                 "\\begin{itemize}\n\\item \\index{s}{λ} Αλφα βήτα.\n\\end{itemize}\n"])
+def test_no_leading_space_after_block_initial_index_or_label(src):
+    """In vertical mode LaTeX ignores the space after \\index / \\label: the paragraph starts
+    with the word.  The builder used to write ' Αλφα' (17 paragraphs of c01)."""
+    r = accepts(src)
+    last = content_lists(r.doc)[-1]
+    first_text = next(n for n in last if n.get("t") == "text")
+    assert first_text["v"] == "Αλφα βήτα.", first_text
+
+    def add(d):
+        lst = content_lists(d)[-1]
+        n = next(n for n in lst if n.get("t") == "text")
+        n["v"] = " " + n["v"]
+    f = rejects(r, add)
+    assert "WHITESPACE_FORM" in codes(f), f
+
+
+@pytest.mark.parametrize("src,doc_texts", [
+    ("Αλφα \\index{s}{λ} βήτα.\n", ["Αλφα", " βήτα."]),         # space after the index instead of before
+    ("Αλφα \\index{s}{λ} βήτα.\n", ["Αλφα ", "βήτα."]),
+    ("Αλφα \\index{s}{λ}βήτα.\n", ["Αλφα", " βήτα."]),           # LaTeX prints "Αλφα βήτα" either way
+    ("Αλφα\\label{x} βήτα.\n", ["Αλφα ", "βήτα."]),
+])
+def test_side_of_the_space_at_index_or_label_does_not_matter(src, doc_texts):
+    r = accepts(src)
+    d = copy.deepcopy(r.doc)
+    lst = d["blocks"][0]["content"]
+    texts = [n for n in lst if n.get("t") == "text"]
+    assert len(texts) == 2
+    texts[0]["v"], texts[1]["v"] = doc_texts
+    assert fid(r, d)["ok"], fid(r, d)
+
+
+def test_double_space_around_index_fails():
+    r = accepts("Αλφα \\index{s}{λ} βήτα.\n")
+
+    def both(d):
+        lst = d["blocks"][0]["content"]
+        texts = [n for n in lst if n.get("t") == "text"]
+        texts[0]["v"], texts[1]["v"] = "Αλφα ", " βήτα."
+    f = rejects(r, both)
+    assert "WHITESPACE_FORM" in codes(f), f
+
+
+@pytest.mark.skipif(not C01.is_file(), reason="c01.tex not available")
+def test_c01_space_before_ref_and_note_is_checked():
+    r = convert_file(C01, exe=EXE)
+    assert fid(r)["ok"]
+    rejects(r, strip_text_before("xref"))
+    rejects(r, strip_text_before("note"))
+
+
+# =========================================================================== Α2: markers across block boundaries
+# A zero-width marker records the block starts before it; a marker moved over a paragraph,
+# item, cell or heading boundary no longer sits on the same side of it.
+
+def test_index_moved_to_the_next_paragraph_fails():
+    r = accepts("Πρώτη παράγραφος.\\index{a}{πρώτο}\n\nΔεύτερη παράγραφος.\\label{p:two}\n\nΤρίτη.\n")
+    b = r.doc["blocks"]
+    assert b[0]["content"][-1]["t"] == "index" and b[1]["content"][-1]["t"] == "anchor"
+
+    def index_down(d):
+        d["blocks"][1]["content"].insert(0, d["blocks"][0]["content"].pop())
+
+    def label_down(d):
+        d["blocks"][2]["content"].insert(0, d["blocks"][1]["content"].pop())
+
+    def index_up(d):          # from the start of a paragraph to the end of the previous one
+        d["blocks"][0]["content"].append(d["blocks"][1]["content"].pop(0))
+    assert "BLOCK_SPLIT" in codes(rejects(r, index_down))
+    assert "BLOCK_SPLIT" in codes(rejects(r, label_down))
+    r2 = accepts("Πρώτη.\n\n\\index{a}{x}Δεύτερη.\n")
+    assert "BLOCK_MERGED" in codes(rejects(r2, index_up))
+
+
+def test_index_moved_to_the_next_item_fails():
+    r = accepts("\\begin{itemize}\n\\item Πρώτο.\\index{a}{x}\n\\item Δεύτερο.\n\\end{itemize}\n")
+
+    def fn(d):
+        items = nodes(d, "list")[0]["items"]
+        items[1][0]["content"].insert(0, items[0][0]["content"].pop())
+    rejects(r, fn)
+
+
+def test_label_moved_to_the_next_cell_fails():
+    r = accepts("\\begin{tabular}{ll}\nΑ\\label{x} & Β \\\\\n\\end{tabular}\n\nΜετά.\n")
+
+    def fn(d):
+        cells = nodes(d, "table")[0]["rows"][0]["cells"]
+        cells[1]["blocks"][0]["content"].insert(0, cells[0]["blocks"][0]["content"].pop())
+    rejects(r, fn)
+
+
+@pytest.mark.parametrize("src", ["Κείμενο.\n\n\\section{Τίτλος}\\label{s:a}\nΣώμα.\n",
+                                 "Κείμενο.\n\n\\section{Τίτλος} \\label{s:a}\nΣώμα.\n"])
+def test_heading_label_moved_into_the_body_fails(src):
+    """A \\label on the heading's line is the heading's id: the builder writes it inside."""
+    r = accepts(src)
+    b = r.doc["blocks"]
+    assert b[1]["type"] == "heading" and b[1]["content"][-1]["t"] == "anchor"
+
+    def fn(d):
+        d["blocks"][2]["content"].insert(0, d["blocks"][1]["content"].pop())
+    assert "BLOCK_SPLIT" in codes(rejects(r, fn))
+
+
+@pytest.mark.parametrize("src", ["Κείμενο.\n\n\\section{Τίτλος}\n\\label{s:a}\nΣώμα κειμένου.\n",
+                                 "Κείμενο.\n\n\\section{Τίτλος}\n\n\\label{s:a}\nΣώμα κειμένου.\n"])
+def test_heading_label_on_a_later_line_opens_the_body(src):
+    """On a later line (the book's habit), preprocess's line marker stands between heading and
+    label, so Pandoc does not make it the id: the label opens the next paragraph."""
+    r = accepts(src)
+    body = r.doc["blocks"][2]["content"]
+    assert body[0]["t"] == "anchor" and body[1]["v"] == "Σώμα κειμένου."
+
+    def to_end(d):
+        lst = d["blocks"][2]["content"]
+        lst.append(lst.pop(0))
+    rejects(r, to_end)
+
+
+def test_figure_label_moved_out_of_the_figure_fails():
+    r = accepts("\\begin{figure}\n\\includegraphics{a.png}\n\\caption{Λεζάντα}\\label{f:a}\n\\end{figure}\n\nΜετά.\n")
+
+    def fn(d):
+        fig = d["blocks"][0]["blocks"]
+        lab = fig.pop()["content"][0]
+        d["blocks"][1]["content"].insert(0, lab)
+    rejects(r, fn)
+
+
+@pytest.mark.parametrize("src", [
+    "Κείμενο.\n\n\\section{Τίτλος}\\label{s:a}\nΣώμα.\n",
+    "\\section{Τίτλος}\n\\label{s:a}\n\\index{s}{λ}Σώμα.\n",
+    "\\begin{figure}\n\\label{f}\\includegraphics{a.png}\n\\caption{Λεζ}\n\\end{figure}\nΜετά.\n",
+    "Πριν.\n\n\\index{s}{λήμμα}\n\nΜετά.\n",
+    "\\begin{itemize}\n\\item \\index{s}{λ}Πρώτο.\n\\item \\label{i}Δεύτερο.\n\\end{itemize}\n",
+    # (a \label at the very start of the FIRST cell is dropped by Pandoc: a true failure, see Β1)
+    "\\begin{tabular}{ll}\n\\index{s}{λ}Α & \\label{c}Β \\\\\n\\end{tabular}\n\nΜετά.\n",
+    "Α\\footnote{\\index{s}{λ}Σημείωση.} β.\n",
+])
+def test_markers_in_their_own_block_pass(src):
+    accepts(src)

@@ -34,9 +34,18 @@ Named exceptions (complete list; anything else that moves or differs fails):
   E1b the ``\label`` that directly follows a figure's ``\caption`` is the figure's id: Pandoc
       lifts it and the builder writes it after the figure body, so on the source side it is
       read at the end of the figure.  Any other label stays where it is written.
-  W1  block-start whitespace: the first printed character of a block is exempt from whitespace
+  W1  block-start whitespace: the first printed token of a block is exempt from whitespace
       equality, only when the source has a structural boundary of that kind there
       (otherwise BLOCK_SPLIT / BLOCK_MERGED).
+
+Markers (W2, a rule, not an exception: it is what LaTeX prints).  A marker that PRINTS (\ref,
+\includegraphics, the footnote mark) is compared like a character: whitespace before it is
+strict and it is the block's first token when it opens one.  \index, \label and \href print
+nothing; LaTeX keeps one space across \index/\label (\@bsphack/\@esphack) and drops the one
+after them at the start of a paragraph, so the whitespace runs on to the next printed token;
+their block starts are compared (a marker moved over a paragraph, item, cell or heading
+boundary fails), and so is whether they stand in a figure (MARKER_FLOAT).  A \label on the
+line of a heading is the heading's id (Pandoc; the builder writes it inside the heading).
 
 Known residuals (documented, not silent): a paragraph split/merge between two source
 boundaries of the same kind (e.g. text sliding across a blank line to the other side of another
@@ -55,8 +64,8 @@ import json
 from collections import Counter
 
 from .indexterm import parse_index
-from .latex import (HB_BRK, HB_CELL, HB_ITEM, HB_NOTE, HB_PAR, HB_ROW, TOKEN_RE, SourceInfo,
-                    verbatim_text)
+from .latex import (HB_BRK, HB_CELL, HB_ENV, HB_ITEM, HB_NOTE, HB_PAR, HB_ROW, TOKEN_RE, MarkState,
+                    PChar, SourceInfo, verbatim_text)
 from .preprocess import Prepared
 
 MAX_REPORTED = 200
@@ -67,9 +76,9 @@ SHOW = 400                       # longest expected/found text kept in a report 
 
 class _Tok:
     """One token of the document sequence: a printed character or a zero-width marker."""
-    __slots__ = ("key", "line", "kind", "ws", "bits", "node", "mk")
+    __slots__ = ("key", "line", "kind", "ws", "bits", "node", "mk", "fig")
 
-    def __init__(self, key, line, kind, ws, bits, node, mk):
+    def __init__(self, key, line, kind, ws, bits, node, mk, fig=False):
         self.key = key
         self.line = line
         self.kind = kind
@@ -77,6 +86,7 @@ class _Tok:
         self.bits = bits            # D_* structural starts between the previous character and this one
         self.node = node
         self.mk = mk
+        self.fig = fig              # read inside a figure (markers)
 
     @property
     def bs(self) -> bool:
@@ -91,6 +101,15 @@ D_ROW = 8        # the first cell of a row after the first starts
 D_NOTE = 16      # the text of a footnote starts
 D_BRK = 32       # a line break
 D_FREE = 64      # the body of a description item: the source has no boundary token there
+
+# Content markers (W2).  A PRINTING marker puts something on the page (a number, a picture, the
+# footnote mark): like a printed character, the whitespace and the block starts before it are
+# its own and are compared strictly.  An INVISIBLE marker prints nothing: LaTeX keeps one space
+# across \index / \label (\@bsphack, \@esphack), so the whitespace runs on to the next printed
+# token; only its block starts (and its figure) are compared.  Structural markers (heading, list,
+# table, end of note) carry neither.
+PRINTING = frozenset({"@ref", "@image", "@note["})
+INVISIBLE = frozenset({"@index", "@label", "@link"})
 
 # Keys a node may carry (the canonical schema, ``additionalProperties: false``).  An unknown key,
 # an unknown node type, anything the reader does not read: the document is invalid, never "skipped".
@@ -146,7 +165,8 @@ class _Reader:
         self.ws = True          # whitespace precedes the next printed character
         self.bits = D_P         # structural starts since the last printed character
         self.wsn = 0            # whitespace characters of the current run (text)
-        self.lead = True        # nothing printed or marked since the block started
+        self.lead = True        # nothing printed since the block started (invisible markers aside)
+        self.fig = 0            # depth of figures around the reading position
 
     # -- state
     def problem(self, code: str, line: int, msg: str) -> None:
@@ -201,10 +221,14 @@ class _Reader:
             self.lead = False
 
     def marker(self, kind: str, payload: str, line: int, node) -> None:
-        self.out.append(_Tok((kind, payload), line, "marker", self.ws, 0, node, True))
-        self.lead = False
-        if kind in ("@ref", "@image"):
-            self.wsn = 0                    # they print something (a number, a picture) between two spaces
+        self.out.append(_Tok((kind, payload), line, "marker", self.ws, self.bits, node, True, self.fig > 0))
+        if kind in PRINTING:
+            # it prints (a number, a picture, the note mark): the whitespace run and the block
+            # starts before it are its own, as for a character (W2)
+            self.ws = False
+            self.bits = 0
+            self.wsn = 0
+            self.lead = False
 
     def blocks(self, blocks: list, first: int = 0, par: bool = True) -> None:
         if not isinstance(blocks, list):
@@ -251,8 +275,12 @@ class _Reader:
             self.marker("@list/", "def", line, b)
         elif t == "figure":
             lo = len(self.out)
-            self.blocks(b["blocks"])
-            self.captions(b, lo)
+            self.fig += 1
+            try:
+                self.blocks(b["blocks"])
+                self.captions(b, lo)
+            finally:
+                self.fig -= 1
         elif t == "table":
             lo = len(self.out)
             self.marker("@table", "", line, b)
@@ -322,8 +350,7 @@ class _Reader:
                 self.chars(n["v"], line, "url", n)
             elif t == "note":
                 _only(n, INLINE_KEYS["note"], "note")
-                self.marker("@note[", "", line, n)
-                self.wsn = 0                        # a space before the note mark is printed, it ends here
+                self.marker("@note[", "", line, n)  # a space before the note mark is printed, it ends here
                 self.blocks(n["blocks"], D_NOTE)
                 self.marker("@note]", "", line, n)
                 self.ws = False                     # the closing brace is not a block start
@@ -390,25 +417,27 @@ def _context(src: str, info: SourceInfo, line: int) -> str:
 # ---------------------------------------------------------------------------- source sequence
 
 def _source_tokens(info: SourceInfo) -> list[tuple]:
-    """(start, key, PChar | None) for every printed character and marker, in source order."""
+    """(start, key, PChar | MarkState | None) for every printed character and marker, in source
+    order.  Content markers carry their MarkState (W2), structural markers None."""
     markers: list[tuple] = []
     for x in info.indexes:
-        markers.append((x.start, ("@index", json.dumps([x.set, x.raw], ensure_ascii=False)), None))
+        markers.append((x.start, ("@index", json.dumps([x.set, x.raw], ensure_ascii=False)), x.at))
     for r in info.refs:
         if r.kind == "label":
-            at = r.start
+            at, state = r.start, r.at
             end = info.float_ends.get(r.float_begin, -1) if r.float_begin >= 0 else -1
             if end >= 0:
                 # E1b: a \label standing directly in a figure is the figure's id; Pandoc lifts it
                 # and the builder writes it after the figure body, wherever it stands in the source
-                at = end
-            markers.append((at, ("@label", f"label|{r.key}"), None))
+                # (in a block of its own there, or not: a block MAY start, as at \end{figure})
+                at, state = end, MarkState(False, HB_ENV, True)
+            markers.append((at, ("@label", f"label|{r.key}"), state))
         else:
-            markers.append((r.start, ("@ref", f"{r.kind}|{r.key}"), None))
+            markers.append((r.start, ("@ref", f"{r.kind}|{r.key}"), r.at))
     for g in info.graphics:
-        markers.append((g.start, ("@image", json.dumps([g.path, g.options], ensure_ascii=False)), None))
+        markers.append((g.start, ("@image", json.dumps([g.path, g.options], ensure_ascii=False)), g.at))
     for off, kind, payload in info.marks:
-        markers.append((off, (kind, payload), None))
+        markers.append((off, (kind, payload), info.mark_state.get((off, kind))))
     markers.sort(key=lambda t: t[0])                # stable
     stream = info.stream
     out: list[tuple] = []
@@ -632,14 +661,23 @@ def _bits_problem(sb: int, db: int) -> str | None:
 
 def _ws_problems(info: SourceInfo, E: list[tuple], R: list[_Tok], base: dict | None = None) -> list[dict]:
     """Strict whitespace on aligned pairs.  Where the document starts a block (W1) the whitespace
-    is not compared, but the block start itself must match a source boundary (``_bits_problem``)."""
+    is not compared, but the block start itself must match a source boundary (``_bits_problem``).
+
+    Markers (W2): a printing marker is compared like a character; an invisible one only for its
+    block starts; both must stand in a figure on both sides or on neither (MARKER_FLOAT)."""
     out: list[dict] = []
-    for (start, _, c), d in zip(E, R):
-        if c is None or d.mk:
+    for (start, key, c), d in zip(E, R):
+        if c is None:
+            continue                            # structural marker
+        if d.mk and not isinstance(c, MarkState):
             continue
-        code = _bits_problem(c.hb, d.bits) if (c.hb or d.bits) else None
+        code = None
+        if d.mk and c.fig != d.fig:
+            code = "MARKER_FLOAT"
+        elif c.hb or d.bits:
+            code = _bits_problem(c.hb, d.bits)
         if code is None:
-            if d.bits:
+            if d.bits or (d.mk and key[0] not in PRINTING):
                 continue
             if c.ws and not d.ws:
                 code = "WHITESPACE_LOST"
@@ -648,7 +686,8 @@ def _ws_problems(info: SourceInfo, E: list[tuple], R: list[_Tok], base: dict | N
             else:
                 continue
         line = info.lines.line(start)
-        rec = {"code": code, "line": line, "at": c.ch, "context": _context(info.text, info, line)}
+        at = c.ch if isinstance(c, PChar) else _render([key])
+        rec = {"code": code, "line": line, "at": at, "context": _context(info.text, info, line)}
         if base:
             rec.update(base)
         out.append(rec)
@@ -738,7 +777,7 @@ def check(info: SourceInfo, prep: Prepared, doc: dict) -> dict:
 
     def add_spans(pairs) -> None:
         for (start, _, c), d in pairs:
-            if c is None:
+            if not isinstance(c, PChar):
                 continue
             rec = spans.get(id(d.node))
             if rec is None:

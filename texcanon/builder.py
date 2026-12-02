@@ -59,6 +59,7 @@ class Builder:
         self.lang = policy.base_lang
         self.pending = False                    # a space is due before the next text
         self.targets: list[list] = []
+        self.block_lists: set[int] = set()      # ids of the inline lists that are a block's content
         self.issues: list[dict] = []
         self.layout: Counter = Counter()
         self.empty_formats = 0
@@ -300,6 +301,7 @@ class Builder:
     # ------------------------------------------------------------------ inlines
     def inlines(self, inl: list) -> list:
         out: list = []
+        self.block_lists.add(id(out))
         self.targets.append(out)
         self.pending = False
         try:
@@ -314,13 +316,27 @@ class Builder:
             self.flush()
         self.targets[-1].append(node)
 
+    def at_line_start(self, tgt: list) -> bool:
+        """Whitespace here is not text: nothing printed yet in this block or since a line break.
+        Index and label nodes print nothing, and LaTeX ignores the space after them at the start
+        of a paragraph (vertical mode), so they do not count (inside an inline tag they do)."""
+        if not tgt:
+            return True
+        for n in reversed(tgt):
+            t = n.get("t")
+            if t == "break":
+                return True
+            if t not in ("index", "anchor"):
+                return False
+        return id(tgt) in self.block_lists
+
     def flush(self) -> None:
         """Write the pending space before something visible that is not text."""
         if not self.pending:
             return
         self.pending = False
         tgt = self.targets[-1]
-        if not tgt or tgt[-1].get("t") == "break":
+        if self.at_line_start(tgt):
             return                          # whitespace at the start of a block or line is not text
         last = tgt[-1] if tgt else None
         if (last is not None and last.get("t") == "text" and last["lang"] == self.lang
@@ -350,7 +366,7 @@ class Builder:
                 continue
             tgt = self.targets[-1]
             if self.pending:
-                if tgt and tgt[-1].get("t") != "break":     # whitespace at the start of a block or line is not text
+                if not self.at_line_start(tgt):             # whitespace at the start of a block or line is not text
                     piece = " " + piece
                 self.pending = False
             last = tgt[-1] if tgt else None

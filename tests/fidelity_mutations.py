@@ -97,7 +97,33 @@ def oracle(doc: dict) -> list[tuple]:
                 walk(v)
 
     walk(doc["blocks"])
-    return out
+    return _w2(out)
+
+
+INVISIBLE = ("@index", "@label")
+
+
+def _w2(out: list[tuple]) -> list[tuple]:
+    """\\index and \\label print nothing and LaTeX keeps one space across them (\\@bsphack /
+    \\@esphack): the side of the whitespace does not change what prints.  Canonical form: the
+    whitespace that follows a run of them goes before the run."""
+    res: list[tuple] = []
+    i, n = 0, len(out)
+    while i < n:
+        if out[i][0] == "m" and out[i][1] in INVISIBLE:
+            j = i
+            while j < n and out[j][0] == "m" and out[j][1] in INVISIBLE:
+                j += 1
+            k = j
+            while k < n and out[k][0] == "w":
+                k += 1
+            res.extend(out[j:k])
+            res.extend(out[i:j])
+            i = k
+        else:
+            res.append(out[i])
+            i += 1
+    return res
 
 
 # --------------------------------------------------------------------------- collection helpers
@@ -456,8 +482,32 @@ def m_split_para(doc, rng):
     return True
 
 
+def m_space_at_marker(doc, rng):
+    """Round 2, Α1: add or remove the space before or after a marker that prints (a reference
+    number, a picture, a footnote mark)."""
+    c = [(l, i) for k, l in lists_of(doc) if k == "inlines" for i, n in enumerate(l)
+         if isinstance(n, dict) and n.get("t") in ("xref", "image", "note")]
+    rng.shuffle(c)
+    for l, i in c:
+        ops = []
+        if i > 0 and is_text(l[i - 1]) and l[i - 1]["v"].strip():
+            ops.append("before")
+        if i + 1 < len(l) and is_text(l[i + 1]) and l[i + 1]["v"].strip():
+            ops.append("after")
+        if not ops:
+            continue
+        if rng.choice(ops) == "before":
+            v = l[i - 1]["v"]
+            l[i - 1]["v"] = v[:-1] if v.endswith(" ") else v + " "
+        else:
+            v = l[i + 1]["v"]
+            l[i + 1]["v"] = v[1:] if v.startswith(" ") else " " + v
+        return True
+    return False
+
+
 EFFECTIVE = {
-    "char_edit": m_char_edit, "ws_edit": m_ws_edit,
+    "char_edit": m_char_edit, "ws_edit": m_ws_edit, "space_at_marker": m_space_at_marker,
     "list_delete": m_list_delete, "list_duplicate": m_list_duplicate, "list_swap": m_list_swap,
     "list_move": m_list_move, "list_reverse": m_list_reverse, "list_rotate": m_list_rotate,
     "move_other": m_move_other, "move_note": m_move_note, "float_move": m_float_move,
@@ -528,11 +578,39 @@ def b_rewrite_src(doc, rng):
     return True
 
 
+def b_space_side_invisible(doc, rng):
+    """W2: move the one space at an \\index / \\label to its other side (LaTeX prints the same)."""
+    c = []
+    for k, l in lists_of(doc):
+        if k != "inlines":
+            continue
+        for i in range(1, len(l) - 1):
+            if not (isinstance(l[i], dict) and l[i].get("t") in ("index", "anchor")
+                    and is_text(l[i - 1]) and is_text(l[i + 1])):
+                continue
+            a, b = l[i - 1]["v"], l[i + 1]["v"]
+            if a.strip() and b.strip() and a.endswith(" ") and not a.endswith("  ") and not b.startswith(" "):
+                c.append((l, i, "right"))
+            elif a.strip() and b.strip() and b.startswith(" ") and not b.startswith("  ") and not a.endswith(" "):
+                c.append((l, i, "left"))
+    if not c:
+        return False
+    l, i, side = rng.choice(c)
+    if side == "right":
+        l[i - 1]["v"] = l[i - 1]["v"][:-1]
+        l[i + 1]["v"] = " " + l[i + 1]["v"]
+    else:
+        l[i + 1]["v"] = l[i + 1]["v"][1:]
+        l[i - 1]["v"] += " "
+    return True
+
+
 # widening a space to "  " / newline / tab used to be benign; review round 1 made the whitespace form
 # part of the proof (canonical text carries exactly one U+0020 per whitespace run), so it is EFFECTIVE now
 EFFECTIVE["widen_ws"] = b_widen_ws
 BENIGN = {"split_text": b_split_text, "merge_text": b_merge_text,
-          "change_lang": b_change_lang, "rewrite_src": b_rewrite_src}
+          "change_lang": b_change_lang, "rewrite_src": b_rewrite_src,
+          "space_side_invisible": b_space_side_invisible}
 
 
 # --------------------------------------------------------------------------- base documents
