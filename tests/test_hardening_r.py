@@ -69,3 +69,28 @@ def test_space_cannot_become_a_no_break_space():
     for n in texts(d):
         n["v"] = n["v"].replace(" και", NBSP + "και")
     assert not check(r.info, r.prepared, d)["ok"]
+
+
+# =========================================================================== R2: a content marker needs its MarkState
+# Only structural markers (heading, list, table, note end, math ends, verb, code, link end) may
+# carry no MarkState; a content marker without one used to be skipped silently.
+
+@needs_pandoc
+@pytest.mark.parametrize("src,attr", [("Σχήμα \\ref{x} δείχνει.\n", "refs"),
+                                      ("Λέξη \\index{s}{λ} εδώ.\n", "indexes"),
+                                      ("Πριν \\includegraphics{a.png} μετά.\n", "graphics")])
+def test_content_marker_without_state_fails(src, attr):
+    r = run(src)
+    assert r.report["fidelity"]["ok"]
+    getattr(r.info, attr)[0].at = None
+    f = check(r.info, r.prepared, r.doc)
+    assert not f["ok"] and any(w["code"] == "MARKER_STATE" for w in f["whitespace"]), f
+
+
+@needs_pandoc
+def test_note_mark_without_state_fails():
+    r = run("Λέξη\\footnote{Σ.} μετά.\n")
+    assert r.report["fidelity"]["ok"]
+    r.info.mark_state.clear()
+    f = check(r.info, r.prepared, r.doc)
+    assert not f["ok"] and any(w["code"] == "MARKER_STATE" for w in f["whitespace"]), f

@@ -682,12 +682,14 @@ def _ws_problems(info: SourceInfo, E: list[tuple], R: list[_Tok], base: dict | N
     block starts; both must stand in a figure on both sides or on neither (MARKER_FLOAT)."""
     out: list[dict] = []
     for (start, key, c), d in zip(E, R):
-        if c is None:
-            continue                            # structural marker
-        if d.mk and not isinstance(c, MarkState):
-            continue
+        if c is None and key[0] not in PRINTING and key[0] not in INVISIBLE:
+            continue                            # structural marker: carries no state
         code = None
-        if d.mk and c.fig != d.fig:
+        if c is None or (d.mk and not isinstance(c, MarkState)):
+            # R2: a content marker the analyzer recorded no state for: nothing can be compared
+            # about it, so it fails instead of being skipped
+            code = "MARKER_STATE"
+        elif d.mk and c.fig != d.fig:
             code = "MARKER_FLOAT"
         elif c.hb or d.bits:
             code = _bits_problem(c.hb, d.bits)
