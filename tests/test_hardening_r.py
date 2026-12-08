@@ -196,6 +196,18 @@ def test_matching_sha256_then_version(monkeypatch, tmp_path):
     pandoc_mod.verify(exe, _write_lock(tmp_path, hashlib.sha256(b"binary").hexdigest()))
 
 
+# =========================================================================== R5: an index entry that does not parse
+# parse_index refuses it (two |, two @, empty term); the check used to expect "no fields" and
+# accepted the node as it came.  Now it fails (INDEX_FIELDS), whatever the node carries.
+
+@needs_pandoc
+@pytest.mark.parametrize("raw", ["α|see{β}|textbf", "α@β@γ", " "])
+def test_unparsable_index_entry_fails(raw):
+    r = run("Λέξη\\index{s}{" + raw + "} εδώ.\n")
+    f = r.report["fidelity"]
+    assert not f["ok"] and any(s["code"] == "INDEX_FIELDS" for s in f["sequences"]), f
+
+
 @needs_pandoc
 def test_note_mark_without_state_fails():
     r = run("Λέξη\\footnote{Σ.} μετά.\n")

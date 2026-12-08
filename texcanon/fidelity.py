@@ -405,8 +405,11 @@ class _Reader:
                 val = getattr(term, key)
                 if val is not None:
                     exp[key] = val
-        except ValueError:
-            exp = {}
+        except ValueError as e:
+            # R5: an entry that does not parse has no fields to prove; it fails, whatever the
+            # node carries (it used to be compared with {} and pass when the node had none)
+            self.problem("INDEX_FIELDS", line, f"λήμμα που δεν αναλύεται: {e}")
+            return
         got = {k: n[k] for k in ("levels", "range", "encap", "see", "see_kind") if k in n}
         if got != exp:
             self.problem("INDEX_FIELDS", line, f"πεδία λήμματος {got} αντί για {exp}")
