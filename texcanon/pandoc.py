@@ -37,22 +37,27 @@ def _sha256(path: Path) -> str:
 
 
 def verify(exe: Path, lock: Path = LOCK) -> None:
-    """Refuse any Pandoc whose version or sha256 differs from the lock file."""
+    """Refuse any Pandoc whose sha256 or version differs from the lock file.
+
+    R4: the sha256 is checked first, so an unknown executable is never run; a missing lock
+    file is an error (only ``find_pandoc(lock=None)`` skips the check, for tests)."""
+    if not Path(lock).is_file():
+        raise PandocError(f"Λείπει το lock του Pandoc ({lock}).")
     want = tomllib.loads(Path(lock).read_text(encoding="utf-8"))
-    got_version = pandoc_version(exe)
-    if got_version != want["version"]:
-        raise PandocError(f"Pandoc {got_version} στο {exe}, το lock ζητά {want['version']} ({lock}).")
     got_sha = _sha256(Path(exe))
     if got_sha != want["sha256"].lower():
         raise PandocError(f"Το sha256 του {exe} ({got_sha}) δεν ταιριάζει με το lock ({lock}).")
+    got_version = pandoc_version(exe)
+    if got_version != want["version"]:
+        raise PandocError(f"Pandoc {got_version} στο {exe}, το lock ζητά {want['version']} ({lock}).")
 
 
 def find_pandoc(configured: str | None = None, base: Path | None = None,
                 lock: Path | None = LOCK) -> Path:
     """Configured path → $TEXCANON_PANDOC → La2X2In/tools/pandoc-*/ → PATH.
 
-    The first existing candidate is verified against ``lock`` (version + sha256);
-    pass ``lock=None`` to skip the check.
+    The first existing candidate is verified against ``lock`` (sha256, then version); a missing
+    lock file is an error.  Pass ``lock=None`` to skip the check (tests only).
     """
     candidates: list[Path] = []
     if configured:
@@ -70,7 +75,7 @@ def find_pandoc(configured: str | None = None, base: Path | None = None,
     for c in candidates:
         if c.is_file():
             exe = c.resolve()
-            if lock is not None and Path(lock).is_file():
+            if lock is not None:
                 verify(exe, lock)
             return exe
     raise PandocError("Δεν βρέθηκε το Pandoc (ούτε στο La2X2In/tools ούτε στο PATH).")

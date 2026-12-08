@@ -145,6 +145,57 @@ def test_one_pass_is_byte_identical_on_the_book(rel):
     assert preprocess(info).text == right_to_left(text, edits)
 
 
+# =========================================================================== R4: Pandoc lock, sha256 before execution
+import hashlib                                              # noqa: E402
+
+from texcanon import pandoc as pandoc_mod                   # noqa: E402
+
+
+def _write_lock(tmp_path, sha):
+    p = tmp_path / "pandoc.lock.toml"
+    p.write_text(f'version = "3.14"\nsha256 = "{sha}"\n', encoding="utf-8")
+    return p
+
+
+def test_wrong_sha256_never_runs_the_executable(monkeypatch, tmp_path):
+    exe = tmp_path / "pandoc.exe"
+    exe.write_bytes(b"not the locked build")
+
+    def forbidden(*a, **k):
+        raise AssertionError("the executable was run before its sha256 was checked")
+
+    pandoc_mod.pandoc_version.cache_clear()
+    monkeypatch.setattr(pandoc_mod.subprocess, "run", forbidden)
+    with pytest.raises(pandoc_mod.PandocError, match="sha256"):
+        pandoc_mod.verify(exe, _write_lock(tmp_path, "0" * 64))
+    with pytest.raises(pandoc_mod.PandocError, match="sha256"):
+        pandoc_mod.find_pandoc(str(exe), lock=_write_lock(tmp_path, "0" * 64))
+    pandoc_mod.pandoc_version.cache_clear()
+
+
+def test_missing_lock_is_an_error(tmp_path):
+    exe = tmp_path / "pandoc.exe"
+    exe.write_bytes(b"binary")
+    missing = tmp_path / "no.lock.toml"
+    with pytest.raises(pandoc_mod.PandocError, match="lock"):
+        pandoc_mod.verify(exe, missing)
+    with pytest.raises(pandoc_mod.PandocError, match="lock"):
+        pandoc_mod.find_pandoc(str(exe), lock=missing)
+
+
+def test_explicit_no_lock_skips_the_check(tmp_path):
+    exe = tmp_path / "pandoc.exe"
+    exe.write_bytes(b"binary")
+    assert pandoc_mod.find_pandoc(str(exe), lock=None) == exe.resolve()
+
+
+def test_matching_sha256_then_version(monkeypatch, tmp_path):
+    exe = tmp_path / "pandoc.exe"
+    exe.write_bytes(b"binary")
+    monkeypatch.setattr(pandoc_mod, "pandoc_version", lambda e: "3.14")
+    pandoc_mod.verify(exe, _write_lock(tmp_path, hashlib.sha256(b"binary").hexdigest()))
+
+
 @needs_pandoc
 def test_note_mark_without_state_fails():
     r = run("Λέξη\\footnote{Σ.} μετά.\n")
