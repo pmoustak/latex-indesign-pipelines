@@ -51,6 +51,15 @@ class MarkerCollisionError(ValueError):
                          "\u03c0\u03bf\u03c5 \u03c7\u03c1\u03b7\u03c3\u03b9\u03bc\u03bf\u03c0\u03bf\u03b9\u03b5\u03af \u03b7 \u03bc\u03b5\u03c4\u03b1\u03c4\u03c1\u03bf\u03c0\u03ae \u03c9\u03c2 \u03b4\u03b5\u03af\u03ba\u03c4\u03b5\u03c2\u00b7 \u03b7 \u03bc\u03b5\u03c4\u03b1\u03c4\u03c1\u03bf\u03c0\u03ae \u03b8\u03b1 \u03ad\u03c3\u03c0\u03b1\u03b6\u03b5 \u03bb\u03ac\u03b8\u03bf\u03c2 \u03c4\u03b1 \u03c4\u03bc\u03ae\u03bc\u03b1\u03c4\u03b1")
 
 
+class PreprocessOverlapError(ValueError):
+    """PREPROCESS_OVERLAP: two rewrites of preprocess cover overlapping source ranges (R3)."""
+
+    def __init__(self, line: int):
+        self.line = line
+        super().__init__(f"PREPROCESS_OVERLAP (γραμμή {line}): δύο αντικαταστάσεις πριν από το Pandoc "
+                         "επικαλύπτονται· η μετατροπή θα αλλοίωνε το κείμενο")
+
+
 def check_markers(text: str) -> None:
     """Refuse a source that contains the marker characters (before Pandoc, before anything else)."""
     for ch in ("\u27e6", "\u27e7"):
@@ -79,7 +88,8 @@ def _inside(spans: list[tuple[int, int]], off: int, inclusive_start: bool = Fals
     return False
 
 
-def preprocess(info: SourceInfo) -> Prepared:
+def _plan(info: SourceInfo) -> tuple[list[tuple[int, int, str]], list[int], list[dict]]:
+    """The edits (start, end, replacement), the unmarked lines and the comment-join log."""
     s = info.text
     edits: list[tuple[int, int, str]] = []
 
@@ -162,10 +172,41 @@ def preprocess(info: SourceInfo) -> Prepared:
     # an insertion strictly inside a replaced range would corrupt it: drop it
     replaced = [(a, b) for a, b, _ in edits if b > a]
     edits = [e for e in edits if e[1] > e[0] or not _inside(replaced, e[0])]
+    return edits, sorted(set(unmarked)), log
 
-    # apply right-to-left; at equal start the longer edit first so insertions end up in front
-    out = s
-    for a, b, rep in sorted(edits, key=lambda e: (e[0], e[1]), reverse=True):
-        out = out[:a] + rep + out[b:]
+
+def collect_edits(info: SourceInfo) -> list[tuple[int, int, str]]:
+    """The (start, end, replacement) edits preprocess applies to ``info.text``."""
+    return _plan(info)[0]
+
+
+def check_overlaps(s: str, edits: list[tuple[int, int, str]]) -> None:
+    """R3: two replacements over overlapping ranges cannot both be applied (the second would cut
+    into the first one's output): refuse the source instead of corrupting it silently."""
+    spans = sorted((a, b) for a, b, _ in edits if b > a)
+    for (a1, b1), (a2, b2) in zip(spans, spans[1:]):
+        if a2 < b1:
+            raise PreprocessOverlapError(s.count("\n", 0, a2) + 1)
+
+
+def apply_edits(s: str, edits: list[tuple[int, int, str]]) -> str:
+    """Apply non-overlapping edits in one pass (pieces + join).  Same result as applying them
+    right to left sorted by (start, end): at one offset the insertions come first, the one
+    listed last in front, then the replacement."""
+    order = sorted(range(len(edits)), key=lambda k: (edits[k][0], edits[k][1], -k))
+    pieces, pos = [], 0
+    for k in order:
+        a, b, rep = edits[k]
+        pieces.append(s[pos:a])
+        pieces.append(rep)
+        pos = max(pos, b)
+    pieces.append(s[pos:])
+    return "".join(pieces)
+
+
+def preprocess(info: SourceInfo) -> Prepared:
+    edits, unmarked, log = _plan(info)
+    check_overlaps(info.text, edits)
+    out = apply_edits(info.text, edits)
     return Prepared(out, list(info.verbatims), list(info.tabulars), list(info.graphics),
-                    list(info.containers), list(info.captions), sorted(set(unmarked)), log)
+                    list(info.containers), list(info.captions), unmarked, log)
