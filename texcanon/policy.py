@@ -8,7 +8,9 @@ from pathlib import Path
 DEFAULT_POLICY = Path(__file__).with_name("policy.toml")
 
 CLASSES = ("content", "custom", "layout", "space", "definition")
-ENV_CLASSES = ("content", "tabular", "verbatim", "container", "math")
+# "layout": prints nothing itself (font size ...); its \begin/\end are blanked before Pandoc, the
+# content converts as if the environment were not there (round 3, DIFF-1)
+ENV_CLASSES = ("content", "tabular", "verbatim", "container", "math", "layout")
 ARG_LETTERS = frozenset("sOoMm")
 QA_LEVELS = ("error", "warning", "info")
 

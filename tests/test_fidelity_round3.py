@@ -168,6 +168,26 @@ def test_defarea_title_with_rewrites_converts(src, title):
     assert title in t, c["title"]
 
 
+# =========================================================================== DIFF-1a: size environments
+# \begin{small}..\end{small} (also footnotesize, scriptsize) changes the font size, prints nothing;
+# Pandoc kept the whole environment raw (RAW_NODE: c02:2364 lost the exercises).  Now they are
+# layout environments: their content converts as if they were not there.
+
+@pytest.mark.parametrize("env", ["small", "footnotesize", "scriptsize"])
+def test_size_environment_is_transparent(env):
+    src = ("Πριν.\n\n\\begin{" + env + "}\n\\section*{Ασκήσεις}\n\\begin{enumerate}[label=1.\\arabic*]\n"
+           "\\item Πρώτη.\n\\item Δεύτερη.\n\\end{enumerate}\n\\end{" + env + "}\n\nΜετά.\n")
+    r = accepts(src)
+    types = [b["type"] for b in r.doc["blocks"]]
+    assert types == ["para", "heading", "list", "para"], types
+    assert not [i for i in r.report["issues"] if i["level"] == "error"], r.report["issues"]
+
+
+def test_size_environment_inside_a_paragraph_keeps_it_one_paragraph():
+    r = accepts("Αρχή\n\\begin{small}\nμικρά\n\\end{small}\nτέλος.\n")
+    assert [b["type"] for b in r.doc["blocks"]] == ["para"]
+
+
 # =========================================================================== REVIEW-3: an explicit exe is verified too
 
 def test_convert_verifies_an_explicit_executable(monkeypatch, tmp_path):

@@ -106,6 +106,10 @@ def _plan(info: SourceInfo) -> tuple[list[tuple[int, int, str]], list[int], list
         # decision Δ3: \hspace / \hfill / \phantom / \hphantom print a gap between the words;
         # Pandoc drops them, so they become one space ("{}" ends a control word before them)
         edits.append((a, b, " " if _inside(info.raw_spans, a, inclusive_start=True) else "{} "))
+    for a, b in info.layout_env_spans:
+        # round 3, DIFF-1: \begin{small} / \end{small} print nothing; Pandoc would keep the whole
+        # environment raw.  "{}" (not "") so that no blank line, and no \par, appears in its place
+        edits.append((a, b, "{}"))
     for v in info.verbatims:
         edits.append((v.begin, v.content_start, "\\begin{verbatim}\n"))
         edits.append((v.end, v.end_after, "\\end{verbatim}"))

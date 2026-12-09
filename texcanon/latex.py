@@ -508,6 +508,8 @@ class SourceInfo:
     # (start, end) of \hspace / \hfill / \phantom / \hphantom in text (arguments included, the
     # spaces a bare control word swallows not): Pandoc drops them, the words would fuse (Δ3)
     spacing_spans: list[tuple[int, int]] = field(default_factory=list)
+    # \begin{..} / \end{..} of layout environments (small, footnotesize ...): blanked before Pandoc
+    layout_env_spans: list[tuple[int, int]] = field(default_factory=list)
     # E1c: (end of the heading command, start of its \label) for every heading label
     heading_labels: list[tuple[int, int]] = field(default_factory=list)
     # MarkState of the "@note[" and "@link" marks, by (offset, kind)
@@ -1031,6 +1033,8 @@ class _Analyzer:
             self.open_tabular.append((line, k))
         elif cls == "container":
             self.open_containers.append(Container(name, env.get("element", name), i, k, line, title))
+        elif cls == "layout":
+            self.info.layout_env_spans.append((i, k))      # \begin{small}: blanked before Pandoc
         self.pending_hb |= HB_ENV
         return k
 
@@ -1047,6 +1051,8 @@ class _Analyzer:
         env = self.p.env(name)
         cls = env["class"] if env else None
         self.pending_hb |= HB_ENV
+        if cls == "layout" and was_open:
+            self.info.layout_env_spans.append((i, k))      # \end{small}: blanked before Pandoc
         if was_open:
             if name in LIST_ENVS:
                 self.mark(i, "@list/", LIST_ENVS[name])
