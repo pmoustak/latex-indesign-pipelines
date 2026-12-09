@@ -31,6 +31,7 @@ textnormal = "M"
 underline = "M"
 textsuperscript = "M"
 textsubscript = "M"
+mbox = "M"                  # prints its argument in a box (round 3, DIFF-1: c02:205)
 ttfamily = ""
 bf = ""
 it = ""
@@ -97,6 +98,8 @@ phantom = "m"
 hphantom = "m"
 vphantom = "m"
 cline = "m"
+boldmath = ""               # math in bold: prints nothing itself (round 3, DIFF-1)
+unboldmath = ""
 small = ""
 footnotesize = ""
 scriptsize = ""
@@ -125,6 +128,8 @@ def = ""
 
 [commands.strip]            # blanked out before Pandoc because Pandoc leaks their argument as text
 cline = "m"
+boldmath = ""               # Pandoc does not know it and keeps the whole \mbox raw (round 3, DIFF-1)
+unboldmath = ""
 
 [environments]
 enumerate = { class = "content", args = "o" }

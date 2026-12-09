@@ -227,6 +227,18 @@ def test_footnotetext_without_empty_thefootnote_is_refused():
     assert not r.ok
 
 
+# =========================================================================== DIFF-1c: \mbox{\boldmath ...}
+# c02:205 \item {\mbox{\boldmath$P(A \mid B) = ...$}}: \boldmath only switches math to bold (prints
+# nothing; Pandoc does not know it and kept the whole \mbox raw); \mbox prints its argument.
+
+@pytest.mark.parametrize("src", ["Πριν {\\mbox{\\boldmath$P(A \\mid B) = 1$}} μετά.\n",
+                                 "Πριν \\mbox{λέξη} μετά.\n",
+                                 "\\begin{itemize}\n\\item {\\mbox{\\boldmath$P(A) = 1$}}\n\\end{itemize}\n"])
+def test_mbox_and_boldmath_convert(src):
+    r = accepts(src)
+    assert not [i for i in r.report["issues"] if i["level"] == "error"], r.report["issues"]
+
+
 # =========================================================================== REVIEW-3: an explicit exe is verified too
 
 def test_convert_verifies_an_explicit_executable(monkeypatch, tmp_path):

@@ -1156,6 +1156,7 @@ FORMAT_TAGS = {
     "textit": "emph", "emph": "emph", "textbf": "strong", "texttt": "code",
     "textsc": "smallcaps", "underline": "u", "textsuperscript": "sup",
     "textsubscript": "sub", "textrm": None, "textnormal": None, "textup": None, "textsf": None,
+    "mbox": None,       # prints its argument (Pandoc keeps \mbox raw under raw_tex; round 3, DIFF-1)
 }
 DECL_TAGS = {
     "ttfamily": "code", "tt": "code", "bf": "strong", "bfseries": "strong",
