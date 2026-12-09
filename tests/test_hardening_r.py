@@ -96,7 +96,8 @@ from pathlib import Path                                    # noqa: E402
 
 from texcanon.latex import analyze                          # noqa: E402
 from texcanon.policy import load_policy                     # noqa: E402
-from texcanon.preprocess import PreprocessOverlapError, apply_edits, collect_edits, preprocess  # noqa: E402
+from texcanon.preprocess import (PreprocessOverlapError, apply_edits, check_overlaps,  # noqa: E402
+                                 collect_edits, preprocess)
 
 BOOK = Path(__file__).resolve().parents[2] / "book-src"
 BOOK_FILES = (["frontmatter/preface.tex"] + [f"Chapters/chapter{i}/c0{i}.tex" for i in range(1, 10)]
@@ -112,18 +113,14 @@ def right_to_left(s, edits):
     return out
 
 
-@pytest.mark.parametrize("src,line", [
-    ("Πριν.\n\n\\begin{defarea}{Τίτλος\\hspace{1cm}εδώ}\nΚείμενο.\n\\end{defarea}\n", 3),
-    ("Πριν.\n\\begin{defarea}{Τίτλος \\verb|x| εδώ}\nΚείμενο.\n\\end{defarea}\n", 2),
-    # the book's case, c05:1105: a control space in the title; the old loop left a stray "}" that
-    # made Pandoc fail on the whole chapter
-    ("Πριν.\n\\begin{defarea}{Επίπεδο $\\alpha$ \\ (σημαντικότητας)}\nΚείμενο.\n\\end{defarea}\n", 2),
-])
-def test_overlapping_replacements_are_refused(src, line):
-    info = analyze(src, load_policy())
+def test_overlapping_replacements_are_refused():
+    """Two replacements over overlapping ranges are refused with the line (R3).  (The book's only
+    case, a rewrite inside a defarea title, is handled since 9/12 by 2β: test_fidelity_round3.)"""
+    s = "α\nβγδ\n"
     with pytest.raises(PreprocessOverlapError) as e:
-        preprocess(info)
-    assert e.value.line == line and "PREPROCESS_OVERLAP" in str(e.value)
+        check_overlaps(s, [(2, 4, "x"), (3, 5, "y")])
+    assert e.value.line == 2 and "PREPROCESS_OVERLAP" in str(e.value)
+    check_overlaps(s, [(2, 3, "x"), (3, 5, "y"), (4, 4, "z")])      # adjacent and insertions: fine
 
 
 def test_one_pass_application_keeps_insertion_order():
@@ -138,10 +135,9 @@ def test_one_pass_is_byte_identical_on_the_book(rel):
     text = (BOOK / rel).read_bytes().decode("utf-8").lstrip("﻿")
     info = analyze(text, load_policy())
     edits = collect_edits(info)
-    if rel.endswith("c05.tex"):         # the one overlap of the book (line 1105): refused now
-        with pytest.raises(PreprocessOverlapError):
-            preprocess(info)
-        return
+    # c05 had the book's only overlap (line 1105, a control space in a defarea title); since 2β
+    # (9/12) the title is copied with its own rewrites, so there is no overlap left anywhere
+    check_overlaps(text, edits)
     assert preprocess(info).text == right_to_left(text, edits)
 
 

@@ -151,6 +151,23 @@ def test_heading_label_moved_out_of_the_heading_fails():
     assert not fid(r, d)["ok"]
 
 
+# =========================================================================== 2β: a defarea title with rewrites inside
+# The title is copied into the container token; the rewrites inside it (control space, \verb,
+# \hspace) used to overlap the copy (c05:1105, which made Pandoc fail on the whole chapter).
+
+@pytest.mark.parametrize("src,title", [
+    ("Πριν.\n\n\\begin{defarea}{Επίπεδο $\\alpha$ \\ (σημαντικότητας)}\nΚείμενο.\n\\end{defarea}\n\nΜετά.\n",
+     "(σημαντικότητας)"),
+    ("Πριν.\n\n\\begin{defarea}{Τίτλος\\hspace{1cm}εδώ}\nΚείμενο.\n\\end{defarea}\n\nΜετά.\n", "Τίτλος εδώ"),
+    ("Πριν.\n\n\\begin{defarea}{Τίτλος \\verb|x y| εδώ}\nΚείμενο.\n\\end{defarea}\n\nΜετά.\n", "εδώ"),
+])
+def test_defarea_title_with_rewrites_converts(src, title):
+    r = accepts(src)
+    c = next(n for n in walk(r.doc["blocks"]) if n.get("type") == "container")
+    t = "".join(n.get("v", "") for n in walk(c["title"]) if n.get("t") in ("text", "code"))
+    assert title in t, c["title"]
+
+
 # =========================================================================== REVIEW-3: an explicit exe is verified too
 
 def test_convert_verifies_an_explicit_executable(monkeypatch, tmp_path):

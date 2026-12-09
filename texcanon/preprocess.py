@@ -113,6 +113,14 @@ def _plan(info: SourceInfo) -> tuple[list[tuple[int, int, str]], list[int], list
         edits.append((v.start, v.end, "\\verb|" + verb_token(k) + "|"))
     for k, c in enumerate(info.containers):
         title = s[c.title[0]:c.title[1]] if c.title else ""
+        if c.title:
+            # 2\u03b2 (c05:1105): the rewrites inside the title (control space, \verb, \hspace ...) are
+            # applied to the copy, and leave the main list (they would overlap the copy)
+            ta, tb = c.title
+            inner = [e for e in edits if e[1] > e[0] and ta <= e[0] and e[1] <= tb]
+            if inner:
+                title = apply_edits(title, [(a - ta, b - ta, r) for a, b, r in inner])
+                edits = [e for e in edits if e not in inner]
         edits.append((c.begin, c.begin_after,
                       f"\n\n\u27e6BEGIN:{k}\u27e7\n\n\u27e6TITLE:{k}\u27e7{marker(c.begin_line)}{title}\n\n"))
         edits.append((c.end, c.end_after, f"\n\n\u27e6END:{k}\u27e7\n\n"))
