@@ -59,6 +59,35 @@ def test_counter_commands_in_text_fail_closed(src):
     assert not f["ok"] and "UNKNOWN_COMMAND" in codes(f), f
 
 
+# =========================================================================== KB-3, KB-5, CONTENT-6, KB-2: accents
+# An accent over \i, \j, a control space or nothing prints a glyph; the analyzer gave none, so the
+# faithful document failed and a document WITHOUT the glyph passed (c04:50, {\ }\^{\ }).  The
+# Unicode form of a bare accent follows the usual convention (Pandoc's): {} → the spacing
+# ASCII character for ' ` ^ ~ and the combining mark alone for " = .; {\ } → U+00A0 + combining;
+# \i, \j → ı, ȷ + combining.  KB-2: TeX skips blanks (and one line end) before the argument.
+
+ACCENT_CASES = [("na\\\"{\\i}ve", "naı̈ve"), ("x{\\ }\\^{\\ }y", "x  ̂y"),
+                ("x\\^{}y", "x^y"), ("x\\~{}y", "x~y"), ("x\\'{}y", "x'y"), ("x\\\"{}y", "ẍy"),
+                ("x\\={}y", "x̄y"), ("\\'{\\j}", "ȷ́"),
+                ("Cram\\' {e}r", "Cramér"), ("Cram\\' e r", "Cramé r"), ("Cram\\'\n{e}r", "Cramér")]
+
+
+@pytest.mark.parametrize("src,printed", ACCENT_CASES)
+def test_accent_prints_its_glyph(src, printed):
+    r = accepts("Α " + src + " Β.\n")
+    assert "".join(n["v"] for n in texts(r.doc)) == "Α " + printed + " Β."
+
+
+@pytest.mark.parametrize("src,printed", [c for c in ACCENT_CASES if not c[0].startswith("Cram")])
+def test_accent_glyph_cannot_be_deleted(src, printed):
+    r = accepts("Α " + src + " Β.\n")
+    d = copy.deepcopy(r.doc)
+    for n in texts(d):
+        for ch in ("̈", "̂", "́", "̄", "^", "~", "'"):
+            n["v"] = n["v"].replace(ch, "")
+    assert not fid(r, d)["ok"]
+
+
 @pytest.mark.parametrize("src", ["\\renewcommand\\thefootnote{\\arabic{footnote}}\nΚείμενο.\n",
                                  "\\renewcommand\\thefootnote{}%\nΚείμενο.\n",
                                  "\\renewcommand{\\thesubsection}{A.0.\\arabic{subsection}}\nΚείμενο.\n",

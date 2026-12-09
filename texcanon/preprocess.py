@@ -31,7 +31,9 @@ from dataclasses import dataclass, field
 from .latex import Container, Graphic, SourceInfo, Tabular, Verbatim, read_opt
 
 ITEM_RE = re.compile(r"\\item(?![A-Za-z@])")
-ARG_END_RE = re.compile(r"(\}|\]|\\[A-Za-z@]+\*?)\s*$")
+# a line ending like this continues on the next line (an argument follows): an accent's argument
+# too (\'<NL>{e}, round 3 KB-2), or the line marker would land under the accent
+ARG_END_RE = re.compile(r"(\}|\]|\\[A-Za-z@]+\*?|\\['`^\"~=.])\s*$")
 
 
 def marker(line: int) -> str:

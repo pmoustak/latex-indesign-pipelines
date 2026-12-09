@@ -49,12 +49,46 @@ def nfc(s: str) -> str:
     return unicodedata.normalize("NFC", s)
 
 
+# an accent over nothing (\^{}): the spacing character for these, the combining mark for the rest
+SPACING_ACCENTS = {"'": "'", "`": "`", "^": "^", "~": "~"}
+DOTLESS = {"\\i": "ı", "\\j": "ȷ"}
+
+
 def accented(ch: str, base: str) -> str:
-    """``\\'{ab}`` → "áb": the accent goes on the first letter; non-letters yield ""."""
-    base = base.strip()
+    r"""``\'{ab}`` → "áb": the accent goes on the first letter.
+
+    Round 3 (KB-3, KB-5, CONTENT-6): an accent prints a glyph over anything.  The Unicode form
+    follows the usual convention (Pandoc's): over nothing (``\^{}``) the spacing ASCII character
+    for ' ` ^ ~ and the combining mark alone for " = .; over a control space (``\^{\ }``) U+00A0
+    and the combining mark; over ``\i``/``\j`` the dotless letter and the combining mark.
+    Anything else that is not a letter yields "" (and the check then fails: no silent glyph)."""
+    raw, base = base, base.strip()
     if base and base[0].isalpha():
         return nfc(base[0] + ACCENTS[ch]) + base[1:]
+    if not base:
+        return SPACING_ACCENTS.get(ch, ACCENTS[ch])
+    if base == "\\" and raw.lstrip().startswith("\\ "):     # {\ }: a control space (strip() ate the blank)
+        return " " + ACCENTS[ch]
+    if base in DOTLESS:
+        return DOTLESS[base] + ACCENTS[ch]
     return ""
+
+
+def accent_arg_start(s: str, j: int) -> int:
+    r"""Where the argument of an accent command starts: TeX skips blanks and one line end before
+    an undelimited macro argument (``Cram\' {e}r`` prints "Cramér", KB-2).  A blank line is a
+    \par, not skipped."""
+    k = j
+    while k < len(s) and s[k] in " \t\r":
+        k += 1
+    if k < len(s) and s[k] == "\n":
+        m = k + 1
+        while m < len(s) and s[m] in " \t\r":
+            m += 1
+        if m < len(s) and s[m] == "\n":
+            return j                                    # blank line: leave it to the caller
+        k = m
+    return k
 
 
 def words(s: str, math: bool = False) -> list[str]:
@@ -714,6 +748,7 @@ class _Analyzer:
 
     def accent(self, ch: str, j: int, i: int) -> int:
         s = self.s
+        j = accent_arg_start(s, j)
         if s[j:j + 1] == "{":
             a, b, k = read_group(s, j)
             base = s[a:b]
@@ -1167,6 +1202,7 @@ def convert_snippet(s: str, policy: Policy, lang: str) -> list[tuple] | None:
                 ch = m.group(3)
                 i = m.end()
                 if ch in ACCENTS:
+                    i = accent_arg_start(s, i)
                     if s[i:i + 1] == "{":
                         a, b, i = read_group(s, i)
                         base = s[a:b]
