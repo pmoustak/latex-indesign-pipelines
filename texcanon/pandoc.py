@@ -52,6 +52,18 @@ def verify(exe: Path, lock: Path = LOCK) -> None:
         raise PandocError(f"Pandoc {got_version} στο {exe}, το lock ζητά {want['version']} ({lock}).")
 
 
+@functools.lru_cache(maxsize=None)
+def _verified(exe: str, lock: str, size: int, mtime_ns: int) -> None:
+    verify(Path(exe), Path(lock))
+
+
+def ensure_verified(exe: Path, lock: Path = LOCK) -> None:
+    """``verify`` once per file state (path, size, mtime): the sha256 of Pandoc is costly and
+    ``convert`` runs many times.  A changed file is verified again (round 3, REVIEW-3)."""
+    st = Path(exe).stat()
+    _verified(str(Path(exe).resolve()), str(lock), st.st_size, st.st_mtime_ns)
+
+
 def find_pandoc(configured: str | None = None, base: Path | None = None,
                 lock: Path | None = LOCK) -> Path:
     """Configured path → $TEXCANON_PANDOC → La2X2In/tools/pandoc-*/ → PATH.

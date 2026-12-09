@@ -88,6 +88,20 @@ def test_accent_glyph_cannot_be_deleted(src, printed):
     assert not fid(r, d)["ok"]
 
 
+# =========================================================================== REVIEW-3: an explicit exe is verified too
+
+def test_convert_verifies_an_explicit_executable(monkeypatch, tmp_path):
+    fake = tmp_path / "pandoc.exe"
+    fake.write_bytes(b"not the locked build")
+
+    def forbidden(*a, **k):
+        raise AssertionError("an unverified executable was run")
+
+    monkeypatch.setattr(pandoc.subprocess, "run", forbidden)
+    with pytest.raises(pandoc.PandocError, match="sha256"):
+        convert("Κείμενο.\n", exe=fake)
+
+
 @pytest.mark.parametrize("src", ["\\renewcommand\\thefootnote{\\arabic{footnote}}\nΚείμενο.\n",
                                  "\\renewcommand\\thefootnote{}%\nΚείμενο.\n",
                                  "\\renewcommand{\\thesubsection}{A.0.\\arabic{subsection}}\nΚείμενο.\n",

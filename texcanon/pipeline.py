@@ -51,7 +51,10 @@ def convert(text: str, policy: Policy | None = None, exe: Path | None = None,
         text = text[len(BOM):]
     check_markers(text)                      # raises MarkerCollisionError before anything else
     policy = policy or load_policy()
-    exe = exe or pandoc.find_pandoc()
+    if exe is None:
+        exe = pandoc.find_pandoc()          # verified against tools/pandoc.lock.toml
+    else:
+        pandoc.ensure_verified(exe)         # round 3, REVIEW-3: an explicit exe is verified too
     info = analyze(text, policy)
     prep = preprocess(info)
     ast, warnings = pandoc.latex_to_ast(exe, prep.text)
