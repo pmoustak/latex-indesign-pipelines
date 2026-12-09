@@ -108,8 +108,8 @@ bigskip = ""
 vfill = ""
 hfill = ""
 protect = ""
-arabic = "m"
-thefootnote = ""
+# round 3, CONTENT-1: \arabic{..} and \thefootnote print a number, they are not layout; in the book
+# they appear only inside \renewcommand (a definition, skipped) and list options
 
 [commands.space]            # replaced by a plain space
 quad = ""
