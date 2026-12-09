@@ -21,6 +21,7 @@ from .preprocess import Prepared
 FORMAT_VERSION = "0.1"
 VERB_RE = re.compile("⟦V(\\d+)⟧")
 LIST_BEGIN_RE = re.compile(r"\\begin\s*\{(?:itemize|enumerate|description)\}")
+NOTE_RE = re.compile(r"\\footnote(?:text)?(?![A-Za-z@])")
 HEADING_COMMANDS = ("part", "chapter", "section", "subsection", "subsubsection", "paragraph")
 INLINE_TAGS = {"Emph": "emph", "Strong": "strong", "SmallCaps": "smallcaps", "Underline": "u",
                "Superscript": "sup", "Subscript": "sub", "Strikeout": "strike"}
@@ -65,7 +66,7 @@ class Builder:
         self.issues: list[dict] = []
         self.layout: Counter = Counter()
         self.empty_formats = 0
-        self.cap_i = self.tab_i = self.verb_i = self.gfx_i = self.vrb_i = self.list_i = 0
+        self.cap_i = self.tab_i = self.verb_i = self.gfx_i = self.vrb_i = self.list_i = self.note_i = 0
         self.heading_cmd = {line: name for cls, name, line in info.commands if name in HEADING_COMMANDS}
 
     # ------------------------------------------------------------------ helpers
@@ -467,14 +468,23 @@ class Builder:
 
     def note(self, blocks: list) -> None:
         node = {"t": "note", "src": {"line": self.line}, "blocks": []}
-        self.put(node)
+        # round 3, DIFF-1: \footnotetext (after \renewcommand\thefootnote{}) has no mark: numbered=false
+        k = self.note_i
+        self.note_i += 1
+        unnumbered = k < len(self.info.notes) and self.info.notes[k] is False
+        if unnumbered:
+            node["numbered"] = False
+        # an unnumbered note prints nothing in the text: like \index, it neither writes nor drops
+        # the pending space (at the end of a paragraph TeX removes it)
+        was_pending = self.pending
+        self.put(node, flush=not unnumbered)
         saved_targets = self.targets
         self.targets = []
         try:
             node["blocks"] = self.scoped(self.blocks, blocks)
         finally:
             self.targets = saved_targets
-        self.pending = False
+        self.pending = was_pending if unnumbered else False
 
     def link(self, c) -> None:
         (_, classes, _), inner, (url, _) = c
@@ -518,6 +528,7 @@ class Builder:
             # the source lists inside stay raw: skip them, so that the options of the lists
             # after them stay on their own list (Α7)
             self.list_i += len(LIST_BEGIN_RE.findall(clean))
+            self.note_i += len(NOTE_RE.findall(clean))
             return
         opened: list[dict] = []
         for ev in events:

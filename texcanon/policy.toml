@@ -46,6 +46,7 @@ scshape = ""
 normalfont = ""
 sffamily = ""
 footnote = "OM"
+footnotetext = "OM"         # round 3, DIFF-1: an unnumbered note when \thefootnote is empty (else refused)
 url = "M"
 verb = ""                   # \verb<d>text<d> / \verb*<d>text<d>: read by the analyzer itself (latex.Analyzer.verb)
 href = "mM"

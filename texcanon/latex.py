@@ -508,6 +508,10 @@ class SourceInfo:
     # (start, end) of \hspace / \hfill / \phantom / \hphantom in text (arguments included, the
     # spaces a bare control word swallows not): Pandoc drops them, the words would fuse (Δ3)
     spacing_spans: list[tuple[int, int]] = field(default_factory=list)
+    # per \footnote / \footnotetext in source order: numbered (False for \footnotetext), and the
+    # spans of the \footnotetext command names (preprocess writes \footnote there for Pandoc)
+    notes: list[bool] = field(default_factory=list)
+    footnotetext_spans: list[tuple[int, int]] = field(default_factory=list)
     # \begin{..} / \end{..} of layout environments (small, footnotesize ...): blanked before Pandoc
     layout_env_spans: list[tuple[int, int]] = field(default_factory=list)
     # E1c: (end of the heading command, start of its \label) for every heading label
@@ -536,6 +540,7 @@ class _Analyzer:
         self.caption_end = -1       # offset after the last \caption
         self.heading_end = -1       # offset after the last heading command
         self.heading_cmd = ""      # its name
+        self.thefootnote_empty = False      # after \renewcommand\thefootnote{}
         self.nl = 0                 # line ends in the whitespace run being read (2 = blank line)
 
     # -- content buffer (words) and printed stream
@@ -808,10 +813,13 @@ class _Analyzer:
             self.mark(i, "@heading", name)
         if cls == "definition":
             k = skip_ws(s, j)
+            target = ""
             if s.startswith("\\", k):
-                k = _match_cmd(s, k).end()
+                m = _match_cmd(s, k)
+                target, k = s[k:m.end()].strip(), m.end()
             elif s[k:k + 1] == "{":
-                _, _, k = read_group(s, k)
+                a0, b0, k = read_group(s, k)
+                target = s[a0:b0].strip()
             k2 = skip_ws(s, k)
             while s[k2:k2 + 1] == "[":
                 _, _, k = read_opt(s, k2)
@@ -822,7 +830,10 @@ class _Analyzer:
                 if k2 < 0:
                     raise LatexError("λείπει το σώμα του ορισμού", j)
             if s[k2:k2 + 1] == "{":
-                _, _, k = read_group(s, k2)
+                a1, b1, k = read_group(s, k2)
+                if target == "\\thefootnote":
+                    # round 3, DIFF-1: \renewcommand\thefootnote{} makes the next notes unnumbered
+                    self.thefootnote_empty = s[a1:b1].strip() == ""
             self.info.skip_spans.append((j, k))
             return k
         try:
@@ -845,12 +856,23 @@ class _Analyzer:
                     continue
                 if name == "caption":
                     self.pending_hb |= HB_ENV
-                note = name == "footnote" and arg.kind == "M"
+                note = name in ("footnote", "footnotetext") and arg.kind == "M"
                 if note:
-                    # the footnote mark prints: what preceded it is its own (like a character's)
                     self.info.mark_state[(arg.start, "@note[")] = at
-                    self.pending_hb = HB_NOTE
-                    self.mark(arg.start, "@note[")
+                    if name == "footnote":
+                        # the footnote mark prints: what preceded it is its own (like a character's)
+                        self.pending_hb = HB_NOTE
+                        self.mark(arg.start, "@note[")
+                        self.info.notes.append(True)
+                    else:
+                        # round 3, DIFF-1: \footnotetext after \renewcommand\thefootnote{} is a note
+                        # without a mark in the text (numbered=false); its start prints nothing
+                        if not self.thefootnote_empty:
+                            self.error("\\footnotetext χωρίς κενό \\thefootnote: δεν υποστηρίζεται", i)
+                        self.pending_hb |= HB_NOTE
+                        self.mark(arg.start, "@note[", "unnumbered")
+                        self.info.notes.append(False)
+                        self.info.footnotetext_spans.append((i, j))
                 saved = self.kind
                 if name == "index":
                     self.kind = "index"

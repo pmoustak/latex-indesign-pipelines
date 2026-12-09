@@ -117,6 +117,12 @@ D_FREE = 64      # the body of a description item: the source has no boundary to
 PRINTING = frozenset({"@ref", "@image", "@note["})
 INVISIBLE = frozenset({"@index", "@label", "@link"})
 
+
+def _prints(key) -> bool:
+    """A printing marker; the start of an unnumbered note (\\footnotetext, round 3 DIFF-1) prints
+    no mark in the text, so it is invisible."""
+    return key[0] in PRINTING and not (key[0] == "@note[" and key[1] == "unnumbered")
+
 # Keys a node may carry (the canonical schema, ``additionalProperties: false``).  An unknown key,
 # an unknown node type, anything the reader does not read: the document is invalid, never "skipped".
 _SRC = {"src"}
@@ -136,7 +142,7 @@ TAGS = {"emph", "strong", "smallcaps", "u", "sup", "sub", "strike", "code"}
 INLINE_KEYS = {
     "text": {"t", "v", "lang", "src"}, "verb": {"t", "v", "visible_space", "src"},
     "tag": {"t", "c"}, "link": {"t", "url", "c"}, "math": {"t", "mode", "tex", "src"},
-    "url": {"t", "v", "src"}, "note": {"t", "src", "blocks"}, "image": {"t", "path", "options", "src"},
+    "url": {"t", "v", "src"}, "note": {"t", "src", "blocks", "numbered"}, "image": {"t", "path", "options", "src"},
     "index": {"t", "set", "raw", "src", "levels", "range", "encap", "see", "see_kind"},
     "anchor": {"t", "id", "src"}, "xref": {"t", "kind", "target", "src"}, "break": {"t"},
     "raw": {"t", "tex", "pandoc", "src"},
@@ -231,7 +237,7 @@ class _Reader:
 
     def marker(self, kind: str, payload: str, line: int, node) -> None:
         self.out.append(_Tok((kind, payload), line, "marker", self.ws, self.bits, node, True, self.fig > 0))
-        if kind in PRINTING:
+        if _prints((kind, payload)):
             # it prints (a number, a picture, the note mark): the whitespace run and the block
             # starts before it are its own, as for a character (W2)
             self.ws = False
@@ -365,7 +371,9 @@ class _Reader:
                 self.chars(n["v"], line, "url", n)
             elif t == "note":
                 _only(n, INLINE_KEYS["note"], "note")
-                self.marker("@note[", "", line, n)  # a space before the note mark is printed, it ends here
+                # a space before the note mark is printed, it ends here; an unnumbered note
+                # (\footnotetext, numbered=false) has no mark in the text
+                self.marker("@note[", "unnumbered" if n.get("numbered") is False else "", line, n)
                 self.blocks(n["blocks"], D_NOTE)
                 self.marker("@note]", "", line, n)
                 self.ws = False                     # the closing brace is not a block start
@@ -702,7 +710,7 @@ def _ws_problems(info: SourceInfo, E: list[tuple], R: list[_Tok], base: dict | N
         elif c.hb or d.bits:
             code = _bits_problem(c.hb, d.bits)
         if code is None:
-            if d.bits or (d.mk and key[0] not in PRINTING):
+            if d.bits or (d.mk and not _prints(key)):
                 continue
             if c.ws and not d.ws:
                 code = "WHITESPACE_LOST"

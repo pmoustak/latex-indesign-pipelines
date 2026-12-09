@@ -188,6 +188,45 @@ def test_size_environment_inside_a_paragraph_keeps_it_one_paragraph():
     assert [b["type"] for b in r.doc["blocks"]] == ["para"]
 
 
+# =========================================================================== DIFF-1b: \footnotetext (pending item 5)
+# The book's 12 uses: \renewcommand\thefootnote{}% then \footnotetext{$^*$...}: an unnumbered
+# footnote, no mark in the text.  Named exception: a note node with numbered=false; its start
+# marker prints nothing (invisible for W2).  \footnotetext without an empty \thefootnote: refused.
+
+FNT = ("Κείμενο της παραγράφου.\n\\renewcommand\\thefootnote{}%\n"
+       "\\footnotetext{$^*$Οι ενότητες με αστερίσκο είναι προαιρετικές.}\n"
+       "\\renewcommand\\thefootnote{\\arabic{footnote}}\n\nΕπόμενη\\footnote{Κανονική.} παράγραφος.\n")
+
+
+def notes(doc):
+    return [n for n in walk(doc["blocks"]) if n.get("t") == "note"]
+
+
+def test_footnotetext_is_an_unnumbered_note():
+    r = accepts(FNT)
+    ns = notes(r.doc)
+    assert [n.get("numbered", True) for n in ns] == [False, True]
+    assert "προαιρετικές" in "".join(t["v"] for t in walk(ns[0]["blocks"]) if t.get("t") == "text")
+    assert r.report["schema_errors"] == []
+    assert not [i for i in r.report["issues"] if i["level"] == "error"], r.report["issues"]
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda d: notes(d)[0].pop("numbered"),                       # becomes numbered
+    lambda d: notes(d)[1].__setitem__("numbered", False),        # the numbered one loses its mark
+])
+def test_footnotetext_numbering_is_checked(mutate):
+    r = accepts(FNT)
+    d = copy.deepcopy(r.doc)
+    mutate(d)
+    assert not fid(r, d)["ok"]
+
+
+def test_footnotetext_without_empty_thefootnote_is_refused():
+    r = run("Κείμενο.\\footnotetext{Σημείωση.}\n")
+    assert not r.ok
+
+
 # =========================================================================== REVIEW-3: an explicit exe is verified too
 
 def test_convert_verifies_an_explicit_executable(monkeypatch, tmp_path):
