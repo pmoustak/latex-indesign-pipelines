@@ -179,6 +179,8 @@ class _Reader:
         self.wsn = 0            # whitespace characters of the current run (text)
         self.lead = True        # nothing printed since the block started (invisible markers aside)
         self.fig = 0            # depth of figures around the reading position
+        self.table_shapes: list[list[list[bool]]] = []     # per table: rows of "cell prints"
+        self.list_items: list[int] = []                    # per list / deflist: item count
 
     # -- state
     def problem(self, code: str, line: int, msg: str) -> None:
@@ -261,7 +263,9 @@ class _Reader:
         line = (b.get("src") or {}).get("line", 0)
         self.line = line
         if t in ("para", "marks", "heading"):
-            if not b["content"]:
+            if not b["content"] or all(isinstance(n, dict) and n.get("t") == "text"
+                                       and not str(n.get("v", "")).strip() for n in b["content"]):
+                # round 3, KB-1: a block that holds only empty text prints nothing too
                 self.problem("EMPTY_BLOCK", line, f"κενό μπλοκ {t}")
             if t == "heading":
                 self.marker("@heading", str(b["level"]), line, b)
@@ -269,6 +273,7 @@ class _Reader:
         elif t == "list":
             kind = "ordered" if b["ordered"] is True else "bullet"
             self.marker("@list", list_payload(kind, b.get("options")), line, b)
+            self.list_items.append(len(b["items"]))         # round 3, ORDER-4
             for item in b["items"]:
                 self.start(D_ITEM)
                 self.blocks(item)
@@ -281,6 +286,7 @@ class _Reader:
             self.blocks(b["blocks"])
         elif t == "deflist":
             self.marker("@list", list_payload("def", b.get("options")), line, b)
+            self.list_items.append(len(b["items"]))         # round 3, ORDER-4
             for item in b["items"]:
                 _only(item, DEFITEM_KEYS, "deflist item")
                 self.start(D_ITEM)
@@ -299,13 +305,18 @@ class _Reader:
         elif t == "table":
             lo = len(self.out)
             self.marker("@table", "", line, b)
+            shape: list[list[bool]] = []
+            self.table_shapes.append(shape)                 # round 3, KB-6 / ORDER-3
             for r, row in enumerate(b["rows"]):
                 _only(row, ROW_KEYS, "table row")
                 self.bits &= ~(D_CELL | D_ROW)      # empty cells at the end of a row start nothing
+                shape.append([])
                 for c, cell in enumerate(row["cells"]):
                     _only(cell, CELL_KEYS, "table cell")
                     self.start(D_ROW if c == 0 and r > 0 else D_CELL if c > 0 else 0)
+                    before = len(self.out)
                     self.blocks(cell["blocks"])
+                    shape[-1].append(any(not d.mk for d in self.out[before:]))
             self.marker("@table/", "", line, b)
             self.captions(b, lo)
         elif t == "code":
@@ -939,6 +950,42 @@ def check(info: SourceInfo, prep: Prepared, doc: dict) -> dict:
         sequences.append({"code": "UNKNOWN_COMMAND", "line": line,
                           "msg": f"\\begin{{{name}}}" if cls == "env:unknown" else f"\\{name}"})
     node_ok = node_ok and not unknown
+
+    # ---- round 3, KB-6 / ORDER-3 / ORDER-4: structure that prints no character.  The grid of every
+    # table (which cells print something; trailing empty cells of a row do not count: Pandoc pads
+    # rows to the column count) and the item count of every list, in the order of their \begin.
+    def trim(rows):
+        out = []
+        for row in rows:
+            row = list(row)
+            while row and not row[-1]:
+                row.pop()
+            out.append(row)
+        return out
+    src_shapes = [trim(t) for t in info.table_shapes]
+    doc_shapes = [trim(t) for t in reader.table_shapes]
+    if src_shapes != doc_shapes:
+        node_ok = False
+        if len(src_shapes) != len(doc_shapes):
+            sequences.append({"code": "TABLE_SHAPE", "line": 0,
+                              "msg": f"πίνακες: {len(src_shapes)} στην πηγή, {len(doc_shapes)} στο έγγραφο"})
+        else:
+            for k, (a, b) in enumerate(zip(src_shapes, doc_shapes)):
+                if a != b:
+                    line = info.tabulars[k].begin_line if k < len(info.tabulars) else 0
+                    sequences.append({"code": "TABLE_SHAPE", "line": line, "index": k,
+                                      "msg": f"κελιά με κείμενο ανά γραμμή: πηγή {a}, έγγραφο {b}"})
+    src_items = [lst.items for lst in info.lists]
+    if src_items != reader.list_items:
+        node_ok = False
+        if len(src_items) != len(reader.list_items):
+            sequences.append({"code": "LIST_ITEMS", "line": 0,
+                              "msg": f"λίστες: {len(src_items)} στην πηγή, {len(reader.list_items)} στο έγγραφο"})
+        else:
+            for k, (a, b) in enumerate(zip(src_items, reader.list_items)):
+                if a != b:
+                    sequences.append({"code": "LIST_ITEMS", "line": info.lists[k].line, "index": k,
+                                      "msg": f"στοιχεία: {a} στην πηγή, {b} στο έγγραφο"})
 
     # ---- O4 code
     code_ok = True

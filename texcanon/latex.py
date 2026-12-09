@@ -334,6 +334,7 @@ class ListEnv:
     begin: int
     line: int
     options: str | None     # the optional argument exactly as written ([label=\thechapter.\arabic{*}])
+    items: int = 0          # round 3, ORDER-4: its \item count (an empty item prints a number too)
 
 
 def list_payload(kind: str, options: str | None) -> str:
@@ -519,6 +520,9 @@ class SourceInfo:
     # MarkState of the "@note[" and "@link" marks, by (offset, kind)
     mark_state: dict[tuple[int, str], MarkState] = field(default_factory=dict)
     lists: list[ListEnv] = field(default_factory=list)
+    # round 3, KB-6/ORDER-3: per tabular in the order of its \begin, its rows, each a list of
+    # cells: True when the cell prints something (the final empty row after the last \\ dropped)
+    table_shapes: list[list[list[bool]]] = field(default_factory=list)
 
 
 class _Analyzer:
@@ -541,6 +545,8 @@ class _Analyzer:
         self.heading_end = -1       # offset after the last heading command
         self.heading_cmd = ""      # its name
         self.thefootnote_empty = False      # after \renewcommand\thefootnote{}
+        self.shape_stack: list[tuple[int, list[list[bool]]]] = []   # open tabulars: (index, rows)
+        self.list_stack: list[int] = []     # open lists: index in info.lists
         self.nl = 0                 # line ends in the whitespace run being read (2 = blank line)
 
     # -- content buffer (words) and printed stream
@@ -567,6 +573,8 @@ class _Analyzer:
 
     def emit(self, ch: str, a: int, b: int, kind: str, mode: str = "") -> None:
         self.info.stream.append(PChar(ch, a, b, kind, self.pending_ws, self.pending_brk, self.pending_hb, mode))
+        if self.shape_stack:
+            self.shape_stack[-1][1][-1][-1] = True          # the current cell prints something
         self.pending_ws = self.pending_brk = False
         self.pending_hb = 0
         self.nl = 0
@@ -658,6 +666,8 @@ class _Analyzer:
                 continue
             if c == "&" and self.open_tabular:
                 self.space()                # cell separator, not text
+                if self.shape_stack:
+                    self.shape_stack[-1][1][-1].append(False)
                 self.pending_hb |= HB_CELL
                 i += 1
                 continue
@@ -711,6 +721,8 @@ class _Analyzer:
             self.space()
             if self.open_tabular:
                 self.pending_hb = (self.pending_hb & ~HB_CELL) | HB_ROW     # cells left empty at the row end start nothing
+                if self.shape_stack:
+                    self.shape_stack[-1][1].append([False])
             else:
                 self.pending_hb |= HB_BRK
             # like LaTeX's \@ifnextchar, look past spaces for * and [..]
@@ -804,6 +816,8 @@ class _Analyzer:
             self.space()
         if name == "item":
             self.pending_hb |= HB_ITEM
+            if self.list_stack:
+                self.info.lists[self.list_stack[-1]].items += 1
         elif name == "par":
             self.pending_hb |= HB_PAR
         elif name in ("newline", "linebreak"):
@@ -1041,6 +1055,7 @@ class _Analyzer:
             # print as their numbers; Pandoc drops it, the canonical list keeps it as "options"
             opts = next((s[a.start:a.end] for a in args if a.kind == "o"), None)
             self.info.lists.append(ListEnv(LIST_ENVS[name], i, line, opts))
+            self.list_stack.append(len(self.info.lists) - 1)
             self.mark(i, "@list", list_payload(LIST_ENVS[name], opts))
         title = None
         for arg in args:
@@ -1053,6 +1068,8 @@ class _Analyzer:
                 self.sep()
         if cls == "tabular":
             self.open_tabular.append((line, k))
+            self.info.table_shapes.append([])
+            self.shape_stack.append((len(self.info.table_shapes) - 1, [[False]]))
         elif cls == "container":
             self.open_containers.append(Container(name, env.get("element", name), i, k, line, title))
         elif cls == "layout":
@@ -1078,9 +1095,16 @@ class _Analyzer:
         if was_open:
             if name in LIST_ENVS:
                 self.mark(i, "@list/", LIST_ENVS[name])
+                if self.list_stack:
+                    self.list_stack.pop()
             elif cls == "tabular":
                 self.mark(i, "@table/")
                 self.pending_hb &= ~(HB_ROW | HB_CELL)     # the last \\ ends the table, not a row
+        if cls == "tabular" and self.shape_stack:
+            idx, rows = self.shape_stack.pop()
+            if len(rows) > 1 and rows[-1] == [False]:
+                rows.pop()                                  # the last \\ ends the table, not a row
+            self.info.table_shapes[idx] = rows
         if cls == "tabular" and self.open_tabular:
             bline, body = self.open_tabular.pop()
             self.info.tabulars.append(Tabular(bline, self.line(i), tabular_rows(s, body, i, self.lm)))

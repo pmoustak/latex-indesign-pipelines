@@ -239,6 +239,89 @@ def test_mbox_and_boldmath_convert(src):
     assert not [i for i in r.report["issues"] if i["level"] == "error"], r.report["issues"]
 
 
+# =========================================================================== Group 2: structure that prints no character
+# KB-6 / ORDER-3: an empty cell or row added or removed in the middle of a table (text changes
+# column or row) passed; ORDER-4: an empty \item (prints a bullet or a number) added or removed
+# passed; KB-1: a block with only an empty text node passed.  Now the table grid (which cells
+# hold printed text) and the item count of every list are compared, and such a block is EMPTY_BLOCK.
+
+def table_rows(d):
+    return next(n for n in walk(d["blocks"]) if n.get("type") == "table")["rows"]
+
+
+def empty_cell(like):
+    return dict(copy.deepcopy(like), blocks=[])
+
+
+def test_empty_cell_added_or_removed_fails():
+    r = accepts("\\begin{tabular}{lll}\na & & b \\\\\nc & d & e \\\\\n\\end{tabular}\n\nΜετά.\n")
+
+    def drop_middle(d):
+        del table_rows(d)[0]["cells"][1]
+
+    def add_middle(d):
+        cells = table_rows(d)[1]["cells"]
+        cells.insert(1, empty_cell(cells[0]))
+    for fn in (drop_middle, add_middle):
+        d = copy.deepcopy(r.doc)
+        fn(d)
+        f = fid(r, d)
+        assert not f["ok"] and "TABLE_SHAPE" in codes(f), f
+
+
+def test_empty_row_added_or_removed_fails():
+    r = accepts("\\begin{tabular}{l}\nA \\\\\n\\\\\nB \\\\\n\\end{tabular}\n\nΜετά.\n")
+
+    def drop_row(d):
+        del table_rows(d)[1]
+
+    def add_row(d):
+        rows = table_rows(d)
+        rows.insert(1, copy.deepcopy(rows[1]))
+    for fn in (drop_row, add_row):
+        d = copy.deepcopy(r.doc)
+        fn(d)
+        f = fid(r, d)
+        assert not f["ok"] and "TABLE_SHAPE" in codes(f), f
+
+
+def test_empty_item_added_or_removed_fails():
+    r = accepts("\\begin{enumerate}\n\\item Α\n\\item\n\\item Β\n\\end{enumerate}\n\nΜετά.\n")
+
+    def drop_item(d):
+        lst = next(n for n in walk(d["blocks"]) if n.get("type") == "list")
+        del lst["items"][1]
+
+    def add_item(d):
+        lst = next(n for n in walk(d["blocks"]) if n.get("type") == "list")
+        lst["items"].insert(0, [])
+    for fn in (drop_item, add_item):
+        d = copy.deepcopy(r.doc)
+        fn(d)
+        f = fid(r, d)
+        assert not f["ok"] and "LIST_ITEMS" in codes(f), f
+
+
+def test_block_with_only_empty_text_fails():
+    r = accepts("Άλφα βήτα.\n\nΤελευταία.\n")
+    d = copy.deepcopy(r.doc)
+    d["blocks"].insert(1, {"type": "para", "src": {"line": 1},
+                           "content": [{"t": "text", "v": "", "lang": "el", "src": {"line": 1}}]})
+    f = fid(r, d)
+    assert not f["ok"] and "EMPTY_BLOCK" in codes(f), f
+
+
+@pytest.mark.parametrize("src", [
+    "\\begin{tabular}{lll}\nΑ & Β \\\\\n\\hline\nΓ & Δ & Ε \\\\ \\hline\n\\end{tabular}\n\nΜετά.\n",
+    "\\begin{tabular}{ll}\n\\multicolumn{2}{c}{Τίτλος} \\\\\nΑ & Β \\\\\n\\end{tabular}\n\nΜετά.\n",
+    "\\begin{tabular}{ll}\nΑ & \\\\\n & Β\n\\end{tabular}\n\nΜετά.\n",
+    "\\begin{itemize}\n\\item Α\n  \\begin{enumerate}\n  \\item Β\n  \\item Γ\n  \\end{enumerate}\n\\item Δ\n\\end{itemize}\n",
+    "\\begin{description}\n\\item[Όρος] Ορισμός.\n\\item[Άλλος] Άλλο.\n\\end{description}\n",
+])
+def test_ordinary_tables_and_lists_still_pass(src):
+    accepts(src)
+
+
 # =========================================================================== REVIEW-3: an explicit exe is verified too
 
 def test_convert_verifies_an_explicit_executable(monkeypatch, tmp_path):
