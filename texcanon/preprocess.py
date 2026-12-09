@@ -171,6 +171,11 @@ def _plan(info: SourceInfo) -> tuple[list[tuple[int, int, str]], list[int], list
     log = [{"line": j.line, "start": j.start, "end": j.end, "removed": s[j.start:j.end],
             "keep_break": j.keep_break} for j in joins]
 
+    # E1c: no line marker between a heading and its \label, so that Pandoc makes the label the
+    # heading's id (the builder then writes it inside the heading)
+    for a, b in info.heading_labels:
+        edits = [e for e in edits if not (e[0] == e[1] and a < e[0] <= b)]
+
     # an insertion strictly inside a replaced range would corrupt it: drop it
     replaced = [(a, b) for a, b, _ in edits if b > a]
     edits = [e for e in edits if e[1] > e[0] or not _inside(replaced, e[0])]

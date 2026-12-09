@@ -34,6 +34,11 @@ Named exceptions (complete list; anything else that moves or differs fails):
   E1b the ``\label`` that directly follows a figure's ``\caption`` is the figure's id: Pandoc
       lifts it and the builder writes it after the figure body, so on the source side it is
       read at the end of the figure.  Any other label stays where it is written.
+  E1c a heading's \label (decision 8/12/2026): the \label after \chapter, \section, \subsection
+      or \subsubsection with only blanks, comments and ONE line end between (no blank line, no
+      text, no \index or other command) is the heading's id; preprocess keeps line markers out
+      of the gap, Pandoc makes it the id, the builder writes it inside the heading, and the
+      analyzer reads it there.  Any other \label stays where it is written.
   W1  block-start whitespace: the first printed token of a block is exempt from whitespace
       equality, only when the source has a structural boundary of that kind there
       (otherwise BLOCK_SPLIT / BLOCK_MERGED).

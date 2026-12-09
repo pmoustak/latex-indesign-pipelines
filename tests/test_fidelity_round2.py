@@ -274,11 +274,11 @@ def test_heading_label_moved_into_the_body_fails(src):
     assert "BLOCK_SPLIT" in codes(rejects(r, fn))
 
 
-@pytest.mark.parametrize("src", ["Κείμενο.\n\n\\section{Τίτλος}\n\\label{s:a}\nΣώμα κειμένου.\n",
-                                 "Κείμενο.\n\n\\section{Τίτλος}\n\n\\label{s:a}\nΣώμα κειμένου.\n"])
+@pytest.mark.parametrize("src", ["Κείμενο.\n\n\\section{Τίτλος}\n\n\\label{s:a}\nΣώμα κειμένου.\n"])
 def test_heading_label_on_a_later_line_opens_the_body(src):
-    """On a later line (the book's habit), preprocess's line marker stands between heading and
-    label, so Pandoc does not make it the id: the label opens the next paragraph."""
+    """After a BLANK line the label stays where it is written and opens the next paragraph.
+    (Until 9/12 also on the next line; decision 2α / rule E1c moved that case into the heading:
+    tests/test_fidelity_round3.py.)"""
     r = accepts(src)
     body = r.doc["blocks"][2]["content"]
     assert body[0]["t"] == "anchor" and body[1]["v"] == "Σώμα κειμένου."

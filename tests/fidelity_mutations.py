@@ -545,8 +545,40 @@ def m_math_merge(doc, rng):
     return True
 
 
+def m_label_into_heading(doc, rng):
+    """E1c (9/12): a label further down climbs into the end of a heading above it, over text."""
+    seq = []                                    # (kind, list, index) in reading order
+
+    def walk_blocks(blocks):
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "heading":
+                seq.append(("heading", b["content"], None))
+            elif isinstance(b.get("content"), list):
+                for i, n in enumerate(b["content"]):
+                    if isinstance(n, dict) and n.get("t") == "anchor":
+                        seq.append(("anchor", b["content"], i))
+            for key in ("blocks",):
+                if isinstance(b.get(key), list):
+                    walk_blocks(b[key])
+            for item in b.get("items", []) if isinstance(b.get("items"), list) else []:
+                if isinstance(item, list):
+                    walk_blocks(item)
+
+    walk_blocks(doc["blocks"])
+    pairs = [(h, a) for k, h in enumerate(seq) if h[0] == "heading"
+             for a in seq[k + 1:] if a[0] == "anchor"]
+    if not pairs:
+        return False
+    (_, hcontent, _), (_, alist, ai) = rng.choice(pairs)
+    hcontent.append(alist.pop(ai))
+    return True
+
+
 EFFECTIVE = {
     "char_edit": m_char_edit, "ws_edit": m_ws_edit, "space_at_marker": m_space_at_marker,
+    "label_into_heading": m_label_into_heading,
     "math_split": m_math_split, "math_merge": m_math_merge,
     "list_delete": m_list_delete, "list_duplicate": m_list_duplicate, "list_swap": m_list_swap,
     "list_move": m_list_move, "list_reverse": m_list_reverse, "list_rotate": m_list_rotate,

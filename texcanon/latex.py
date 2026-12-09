@@ -74,6 +74,23 @@ def accented(ch: str, base: str) -> str:
     return ""
 
 
+E1C_HEADINGS = frozenset({"chapter", "section", "subsection", "subsubsection"})
+
+
+def heading_label_gap_ok(gap: str) -> bool:
+    r"""E1c (decision 8/12/2026): the text between a heading's closing brace and a \label lets the
+    label belong to the heading iff it holds only blanks, comments and line ends without a blank
+    line (a line with nothing but blanks is a \par).  Text, \index or any other command: no."""
+    pieces = gap.split("\n")
+    for k, piece in enumerate(pieces):
+        code = re.split(r"(?<!\\)%", piece, maxsplit=1)[0]
+        if code.strip(" \t\r"):
+            return False                                  # something printed or a command
+        if 0 < k < len(pieces) - 1 and "%" not in piece:
+            return False                                  # a blank line between: \par
+    return True
+
+
 def accent_arg_start(s: str, j: int) -> int:
     r"""Where the argument of an accent command starts: TeX skips blanks and one line end before
     an undelimited macro argument (``Cram\' {e}r`` prints "Cramér", KB-2).  A blank line is a
@@ -491,6 +508,8 @@ class SourceInfo:
     # (start, end) of \hspace / \hfill / \phantom / \hphantom in text (arguments included, the
     # spaces a bare control word swallows not): Pandoc drops them, the words would fuse (Δ3)
     spacing_spans: list[tuple[int, int]] = field(default_factory=list)
+    # E1c: (end of the heading command, start of its \label) for every heading label
+    heading_labels: list[tuple[int, int]] = field(default_factory=list)
     # MarkState of the "@note[" and "@link" marks, by (offset, kind)
     mark_state: dict[tuple[int, str], MarkState] = field(default_factory=dict)
     lists: list[ListEnv] = field(default_factory=list)
@@ -514,6 +533,7 @@ class _Analyzer:
         self.pending_hb = HB_START
         self.caption_end = -1       # offset after the last \caption
         self.heading_end = -1       # offset after the last heading command
+        self.heading_cmd = ""      # its name
         self.nl = 0                 # line ends in the whitespace run being read (2 = blank line)
 
     # -- content buffer (words) and printed stream
@@ -862,13 +882,13 @@ class _Analyzer:
                 # Β1: on the caption's own line (no line marker between) Pandoc makes the label the
                 # id of the table around it, and the builder writes it right after the table
                 fb = next((off for n, off in reversed(self.env_stack) if n.rstrip("*") == "table"), -1)
-            if (name == "label" and self.heading_end >= 0 and skip_ws(s, self.heading_end) == i
-                    and "\n" not in s[self.heading_end:i]):
-                # Pandoc makes a \label that directly follows a heading the heading's id, and the
-                # builder writes it inside the heading: it belongs there.  On a later line the
-                # line marker of preprocess stands between them, and the label opens the next
-                # paragraph instead (a soft boundary, HB_ENV, as for any marker after a heading)
+            if (name == "label" and self.heading_end >= 0 and self.heading_cmd in E1C_HEADINGS
+                    and heading_label_gap_ok(s[self.heading_end:i])):
+                # E1c: Pandoc makes the \label that follows a heading (blanks, one line end,
+                # comments between) the heading's id, and the builder writes it inside the
+                # heading: it belongs there.  preprocess keeps line markers out of the gap.
                 at = MarkState(at.ws, 0, at.fig)
+                self.info.heading_labels.append((self.heading_end, i))
             self.info.refs.append(RefEntry(name, s[args[0].start:args[0].end].strip(), line, i, fb, at))
             if name != "label":
                 # \ref prints a number: what preceded it is its own (like a character's)
@@ -889,6 +909,7 @@ class _Analyzer:
             self.pending_hb = 0
         elif name in HEADING_LEVEL:
             self.heading_end = k
+            self.heading_cmd = name
         elif name == "caption":
             self.caption_end = k
             self.info.captions.append(line)

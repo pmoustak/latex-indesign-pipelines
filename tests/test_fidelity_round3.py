@@ -88,6 +88,69 @@ def test_accent_glyph_cannot_be_deleted(src, printed):
     assert not fid(r, d)["ok"]
 
 
+# =========================================================================== 2α / E1c: a heading's \label
+# Decision 8/12: a \label after \chapter/\section/\subsection/\subsubsection belongs to the heading
+# when only blanks, ONE line end and comments stand between "}" and \label.  A blank line, text,
+# \index or any other command between: the label stays where it is written.
+
+def heading_and_body(doc):
+    b = doc["blocks"]
+    h = next(x for x in b if x["type"] == "heading")
+    body = b[b.index(h) + 1]
+    return h, body
+
+
+def strip_src(node):
+    if isinstance(node, dict):
+        return {k: strip_src(v) for k, v in node.items() if k != "src"}
+    if isinstance(node, list):
+        return [strip_src(v) for v in node]
+    return node
+
+
+E1C_IN = ["\\section{Τίτλος}\\label{s}\nΣώμα.\n", "\\section{Τίτλος}\n\\label{s}\nΣώμα.\n",
+          "\\section{Τίτλος}  \n   \\label{s}\nΣώμα.\n", "\\section{Τίτλος}% σχόλιο\n\\label{s}\nΣώμα.\n",
+          "\\section{Τίτλος}\n% σχόλιο\n\\label{s}\nΣώμα.\n", "\\chapter{Τίτλος}\n\\label{s}\nΣώμα.\n",
+          "\\subsection{Τίτλος}\n\\label{s}\nΣώμα.\n", "\\subsubsection{Τίτλος}\n\\label{s}\nΣώμα.\n"]
+
+
+@pytest.mark.parametrize("src", E1C_IN)
+def test_heading_label_goes_inside_the_heading(src):
+    r = accepts(src)
+    h, body = heading_and_body(r.doc)
+    assert h["content"][-1] == {"t": "anchor", "id": "s", "src": h["content"][-1]["src"]}
+    assert not any(n.get("t") == "anchor" for n in body["content"])
+
+
+def test_same_line_and_next_line_give_the_same_canonical():
+    a = accepts(E1C_IN[0]).doc
+    b = accepts(E1C_IN[1]).doc
+    assert strip_src(a["blocks"]) == strip_src(b["blocks"])
+
+
+@pytest.mark.parametrize("src", ["\\section{Τίτλος}\n\n\\label{s}\nΣώμα.\n",
+                                 "\\section{Τίτλος}\nΚείμενο \\label{s} σώμα.\n",
+                                 "\\section{Τίτλος}\n\\index{s}{λ}\\label{s}\nΣώμα.\n",
+                                 "\\section{Τίτλος}\n\\noindent\\label{s}\nΣώμα.\n",
+                                 "\\section{Τίτλος}\n% σχόλιο\n\n\\label{s}\nΣώμα.\n"])
+def test_heading_label_stays_where_written(src):
+    r = accepts(src)
+    h, body = heading_and_body(r.doc)
+    assert not any(n.get("t") == "anchor" for n in h["content"])
+    assert any(n.get("t") == "anchor" for n in body["content"])
+
+
+def test_heading_label_moved_out_of_the_heading_fails():
+    r = accepts(E1C_IN[1])
+
+    def out(d):
+        h, body = heading_and_body(d)
+        body["content"].insert(0, h["content"].pop())
+    d = copy.deepcopy(r.doc)
+    out(d)
+    assert not fid(r, d)["ok"]
+
+
 # =========================================================================== REVIEW-3: an explicit exe is verified too
 
 def test_convert_verifies_an_explicit_executable(monkeypatch, tmp_path):
